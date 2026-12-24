@@ -17,9 +17,25 @@ const pets = [
     return img;
   }),
 ];
+const ALL_MODES = ['growth', 'daily', 'blitz', 'classic'];
 const modeName = (m, daily = '') =>
-  m === 'classic' ? '经典模式' : m === 'daily' ? (daily ? '今日挑战 ' + daily.slice(5) : '今日挑战') : '挑战模式';
-const shortModeLabel = (m) => (m === 'classic' ? '经典最高' : m === 'daily' ? '今日最高' : '挑战最高');
+  m === 'classic'
+    ? '经典模式'
+    : m === 'blitz'
+      ? '极速 120s'
+      : m === 'daily'
+        ? daily
+          ? '今日挑战 ' + daily.slice(5)
+          : '今日挑战'
+        : '挑战模式';
+const shortModeLabel = (m) =>
+  m === 'classic'
+    ? '经典最高'
+    : m === 'blitz'
+      ? '极速最高'
+      : m === 'daily'
+        ? '今日最高'
+        : '挑战最高';
 const petNames = ['', '祀', '洛茜', '莱万汀', '汤汤', '伊冯', '诀', '庄方宜', '提弗洛斯', '管理员'];
 const backgrounds = [
   { id: 'christmas', name: '圣诞夜', mood: '飘雪', src: './assets/bg-christmas.webp' },
@@ -63,21 +79,22 @@ records = records
       [r.points, r.highest, r.drops, r.date].every(Number.isSafeInteger) &&
       r.date > 0 &&
       r.date < 8640000000000000 &&
-      ['classic', 'growth', 'daily'].includes(r.mode),
+      ALL_MODES.includes(r.mode),
   )
-  .slice(0, 30);
+  .slice(0, 40);
 
 const legacyBest = Math.max(0, Number(read('best', 0)) || 0);
 const storedBests = readJSON('bests');
 let bests = {
   growth: Math.max(0, Number(storedBests?.growth) || 0),
   daily: Math.max(0, Number(storedBests?.daily) || 0),
+  blitz: Math.max(0, Number(storedBests?.blitz) || 0),
   classic: Math.max(0, Number(storedBests?.classic) || 0),
 };
 for (const r of records) {
   if (r.points > bests[r.mode]) bests[r.mode] = r.points;
 }
-if (legacyBest > Math.max(bests.growth, bests.daily, bests.classic)) {
+if (legacyBest > Math.max(bests.growth, bests.daily, bests.blitz, bests.classic)) {
   bests.growth = legacyBest;
 }
 const modeBest = (m) => bests[m] || 0;
@@ -85,8 +102,13 @@ let initial = 0,
   recordNotified = false,
   recordPopTimer = 0;
 
+let achState = OrbiAchievements.normalize(readJSON('achievements'));
+let achCat = 'all';
+const achQueue = [];
+let achToastTimer = 0;
+
 const savedMode = read('mode', 'growth');
-let selected = ['classic', 'daily', 'growth'].includes(savedMode) ? savedMode : 'growth';
+let selected = ALL_MODES.includes(savedMode) ? savedMode : 'growth';
 const savedBg = read('bg', 'christmas');
 let bgIndex = Math.max(
   0,
@@ -100,12 +122,110 @@ let historyTab = 'all';
 let finalRecord,
   copyTimer,
   copyEpoch = 0,
+  blitzDeltaTimer = 0,
   persistent = true;
 const day = (stamp) =>
   new Date(stamp).toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' });
 function activeMode() {
   if (g && g.phase !== 'menu') return g.mode;
   return checkpoint ? checkpoint.mode : selected;
+}
+function saveAch() {
+  save('achievements', JSON.stringify(achState));
+  $('achBadge').textContent = String(Object.keys(achState.unlocked).length);
+}
+function pumpAchToast() {
+  if (achToastTimer || !achQueue.length) return;
+  const ach = achQueue.shift();
+  $('achToastIcon').textContent = ach.icon;
+  $('achToastName').textContent = ach.name;
+  $('achToastDesc').textContent = ach.desc;
+  const el = $('achToast');
+  el.hidden = false;
+  sound('achieve');
+  achToastTimer = setTimeout(() => {
+    el.hidden = true;
+    achToastTimer = 0;
+    pumpAchToast();
+  }, 2600);
+}
+function checkAchievements(eventName, payload) {
+  const newly = OrbiAchievements.evaluate(achState, eventName, payload, g);
+  saveAch();
+  if (newly.length) {
+    achQueue.push(...newly);
+    pumpAchToast();
+    if (dialogType === 'ach' && modal.open) renderAchievements();
+  }
+}
+function renderAchievements() {
+  document.querySelectorAll('#achTabs button').forEach((btn) => {
+    btn.setAttribute('aria-selected', String(btn.dataset.cat === achCat));
+  });
+  const total = OrbiAchievements.ACHIEVEMENTS.length;
+  const done = Object.keys(achState.unlocked).length;
+  const pct = Math.round((done / total) * 100);
+  const sum = $('achSummary');
+  sum.innerHTML =
+    '<div class="achSummaryTop"><span>已解锁成就 <b>' +
+    done +
+    ' / ' +
+    total +
+    '</b></span><span>累计消除 ' +
+    achState.stats.totalCleared +
+    ' 只 · ' +
+    pct +
+    '%</span></div><div class="achBar"><i style="width:' +
+    pct +
+    '%"></i></div>';
+
+  const list = $('achList');
+  list.replaceChildren();
+  const tierText = { bronze: '铜', silver: '银', gold: '金' };
+  const items = OrbiAchievements.ACHIEVEMENTS.filter((a) => achCat === 'all' || a.cat === achCat);
+  for (const ach of items) {
+    const unlockedAt = achState.unlocked[ach.id];
+    const card = document.createElement('div');
+    card.className = 'achCard tier-' + ach.tier + (unlockedAt ? ' unlocked' : '');
+    const badge = document.createElement('div');
+    badge.className = 'badge';
+    badge.textContent = unlockedAt ? ach.icon : '🔒';
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const titleRow = document.createElement('div');
+    titleRow.className = 'titleRow';
+    const title = document.createElement('strong');
+    title.textContent = ach.name;
+    const tag = document.createElement('span');
+    tag.className = 'tierTag';
+    tag.textContent = tierText[ach.tier];
+    titleRow.append(title, tag);
+    const desc = document.createElement('p');
+    desc.textContent = ach.desc;
+    meta.append(titleRow, desc);
+    const prog = OrbiAchievements.progress(achState, ach);
+    if (prog && !unlockedAt) {
+      const pRow = document.createElement('div');
+      pRow.className = 'prog';
+      const bar = document.createElement('div');
+      bar.className = 'achBar';
+      const fill = document.createElement('i');
+      fill.style.width = Math.round((prog.current / prog.target) * 100) + '%';
+      bar.append(fill);
+      const num = document.createElement('span');
+      num.textContent = prog.current + ' / ' + prog.target;
+      pRow.append(bar, num);
+      meta.append(pRow);
+    }
+    card.append(badge, meta);
+    if (unlockedAt) {
+      const dt = document.createElement('span');
+      dt.className = 'doneDate';
+      dt.textContent = day(unlockedAt).slice(5);
+      card.append(dt);
+    }
+    list.append(card);
+  }
 }
 function saveCheckpoint() {
   const snap = g.snapshot();
@@ -123,20 +243,31 @@ function forget() {
   save('checkpoint', null);
 }
 function trimRecords(list) {
-  const buckets = { growth: [], daily: [], classic: [] };
+  const buckets = { growth: [], daily: [], blitz: [], classic: [] };
   const sorted = list
     .slice()
     .sort((a, b) => b.points - a.points || b.highest - a.highest || b.date - a.date);
   for (const r of sorted) {
     if (buckets[r.mode] && buckets[r.mode].length < 10) buckets[r.mode].push(r);
   }
-  return [...buckets.growth, ...buckets.daily, ...buckets.classic].sort(
+  return [...buckets.growth, ...buckets.daily, ...buckets.blitz, ...buckets.classic].sort(
     (a, b) => b.points - a.points || b.highest - a.highest || b.date - a.date,
   );
 }
 function finish() {
   forget();
-  const { points, highest, drops, mode, daily, skillsUsed, iceBroken, wildCleared } = g;
+  const {
+    points,
+    highest,
+    drops,
+    mode,
+    daily,
+    skillsUsed,
+    iceBroken,
+    wildCleared,
+    holdsUsed,
+    blitzAddedMs,
+  } = g;
   finalRecord = {
     points,
     highest,
@@ -146,6 +277,8 @@ function finish() {
     ...(skillsUsed ? { skillsUsed } : {}),
     ...(iceBroken ? { iceBroken } : {}),
     ...(wildCleared ? { wildCleared } : {}),
+    ...(holdsUsed ? { holdsUsed } : {}),
+    ...(blitzAddedMs ? { blitzAddedMs } : {}),
     date: Date.now(),
   };
   records.unshift(finalRecord);
@@ -157,9 +290,10 @@ function renderModeBestBar() {
   const bar = $('modeBestBar');
   bar.replaceChildren();
   for (const [m, label] of [
-    ['growth', '挑战最高'],
-    ['daily', '今日最高'],
-    ['classic', '经典最高'],
+    ['growth', '挑战'],
+    ['daily', '今日'],
+    ['blitz', '极速'],
+    ['classic', '经典'],
   ]) {
     const cell = document.createElement('div');
     const s = document.createElement('span'),
@@ -180,9 +314,7 @@ function showRecords() {
     10,
   );
   const scopeLabel =
-    historyTab === 'all'
-      ? '全部模式前 10 名'
-      : modeName(historyTab) + '前 10 名';
+    historyTab === 'all' ? '全部模式前 10 名' : modeName(historyTab) + '前 10 名';
   $('historyInfo').textContent = filtered.length
     ? persistent
       ? scopeLabel + ' · 同分按最高连击排序'
@@ -203,6 +335,7 @@ function showRecords() {
         : modeName(r.mode, r.daily) + ' · ' + day(r.date);
     const detail = document.createElement('small');
     const extras = [];
+    if (r.blitzAddedMs) extras.push('加时 +' + Math.round(r.blitzAddedMs / 1000) + 's');
     if (r.iceBroken) extras.push('破冰 ' + r.iceBroken);
     if (r.skillsUsed) extras.push('技能 ' + r.skillsUsed);
     detail.textContent =
@@ -228,11 +361,23 @@ function formatDailyCountdown() {
   const s = String(sec % 60).padStart(2, '0');
   return '今日 ' + dailyKey(now).slice(5) + ' · 距离刷新 ' + h + ':' + m + ':' + s;
 }
+function formatBlitzClock(ms) {
+  const clamped = Math.max(0, ms);
+  if (clamped < 10000) return (clamped / 1000).toFixed(1) + 's';
+  const totalSec = Math.ceil(clamped / 1000);
+  const m = String(Math.floor(totalSec / 60)).padStart(2, '0');
+  const s = String(totalSec % 60).padStart(2, '0');
+  return m + ':' + s;
+}
 function updateDailyMeta() {
   const el = $('dailyMeta');
-  const show = g && g.phase === 'menu' && !checkpoint && selected === 'daily';
+  const show = g && g.phase === 'menu' && !checkpoint && (selected === 'daily' || selected === 'blitz');
   el.hidden = !show;
-  if (show) el.textContent = formatDailyCountdown();
+  if (!show) return;
+  el.textContent =
+    selected === 'daily'
+      ? formatDailyCountdown()
+      : '限时 120 秒 · 1.4× 加速 · 2/3/4+ 连击奖励 +2s/+4s/+6s';
 }
 function menuState() {
   $('saved').hidden = $('fresh').hidden = !checkpoint;
@@ -241,14 +386,17 @@ function menuState() {
     ? '继续游戏'
     : selected === 'daily'
       ? '开始今日挑战'
-      : '开始游戏';
+      : selected === 'blitz'
+        ? '开始极速 120s'
+        : '开始游戏';
   $('saved').textContent = checkpoint
     ? modeName(checkpoint.mode, checkpoint.daily) +
       '　' +
       checkpoint.points +
       ' 分 · 投放 ' +
       checkpoint.drops +
-      ' 次'
+      ' 次' +
+      (checkpoint.mode === 'blitz' ? ' · 剩 ' + formatBlitzClock(checkpoint.timeLeftMs) : '')
     : '';
   document
     .querySelectorAll('[data-mode]')
@@ -356,6 +504,7 @@ function applyBg(notify = false) {
   $('bgBtn').setAttribute('aria-label', label);
   $('bgBtn').title = label;
   renderThemeGrid();
+  checkAchievements('theme', current.id);
   if (notify) toast('主题背景：' + current.name + ' · ' + current.mood, 0, 1150);
 }
 function toast(msg, pet = 0, ms = 1350) {
@@ -377,7 +526,7 @@ function updateBest(celebrate = true) {
   const stored = readJSON('bests');
   if (stored && Number(stored[m]) > bests[m]) bests[m] = Number(stored[m]);
   if (g.points > bests[m]) bests[m] = g.points;
-  const globalMax = Math.max(bests.growth, bests.daily, bests.classic);
+  const globalMax = Math.max(bests.growth, bests.daily, bests.blitz, bests.classic);
   save('bests', JSON.stringify(bests));
   if (globalMax > 0) save('best', globalMax);
   syncBestHeader();
@@ -391,14 +540,25 @@ function updateBest(celebrate = true) {
     recordPopTimer = setTimeout(() => badge.classList.remove('record-pop'), 1900);
   }
 }
+function syncBlitzBar() {
+  const bar = $('blitzBar');
+  const active = g.phase !== 'menu' && g.settings.timed;
+  bar.hidden = !active;
+  if (!active) return;
+  $('blitzTime').textContent = formatBlitzClock(g.timeLeftMs);
+  bar.classList.toggle('urgent', g.timeLeftMs <= 10000 && g.phase !== 'over');
+}
 function sync() {
   $('home').hidden = g.phase !== 'menu';
   $('game').hidden = g.phase === 'menu';
   $('pauseBtn').hidden = g.phase === 'menu' || g.phase === 'over';
   syncBestHeader();
   $('score').textContent = digits(g.points);
-  const { cap, costs, level } = g.settings;
+  const { cap, costs, level, hold, timed, milestones: msList, iceStart, iceHigh } = g.settings;
   const arena = document.querySelector('.arena');
+  arena.classList.toggle('no-hold', !hold);
+  arena.classList.toggle('is-blitz', timed);
+  $('game').classList.toggle('is-blitz', timed);
   if (arena.style.getPropertyValue('--cols') !== String(g.cols)) {
     arena.style.setProperty('--cols', String(g.cols));
     board.setAttribute(
@@ -408,8 +568,27 @@ function sync() {
     resize();
   }
   $('well').classList.toggle('danger', g.phase !== 'menu' && g.phase !== 'over' && g.overflowing);
+
+  // Hold slot UI
+  $('holdBtn').hidden = !hold;
+  if (hold) {
+    const locked = g.holdUsed || g.phase !== 'aim';
+    $('holdBtn').classList.toggle('locked', locked);
+    $('holdWrap').classList.toggle('frozen', !!g.holdFrozen);
+    if (g.hold) {
+      if ($('holdImg').src !== pets[g.hold].src) $('holdImg').src = pets[g.hold].src;
+      $('holdImg').hidden = false;
+      $('holdImg').alt = (g.holdFrozen ? '暂存（冰封）：' : '暂存：') + petNames[g.hold];
+      $('holdEmpty').hidden = true;
+    } else {
+      $('holdImg').hidden = true;
+      $('holdEmpty').hidden = false;
+    }
+  }
+
+  syncBlitzBar();
   const badge = $('milestone');
-  badge.hidden = g.mode === 'classic' || g.points >= 300;
+  badge.hidden = g.mode === 'classic' || timed || g.points >= iceHigh;
   if (!badge.hidden) {
     const image = badge.querySelector('img');
     if (level < 4) {
@@ -418,13 +597,13 @@ function sync() {
       if (image.src !== src) image.src = src;
       image.alt = petNames[6 + level];
       badge.querySelector('span').textContent =
-        '再得 ' + (milestones[level] - g.points) + ' 分解锁 ' + petNames[6 + level];
-    } else if (g.points < 250) {
+        '再得 ' + (msList[level] - g.points) + ' 分解锁 ' + petNames[6 + level];
+    } else if (g.points < iceStart) {
       image.hidden = true;
-      badge.querySelector('span').textContent = '❄ 再得 ' + (250 - g.points) + ' 分开启冰封';
+      badge.querySelector('span').textContent = '❄ 再得 ' + (iceStart - g.points) + ' 分开启冰封';
     } else {
       image.hidden = true;
-      badge.querySelector('span').textContent = '❄ 再得 ' + (300 - g.points) + ' 分寒潮升级（18%）';
+      badge.querySelector('span').textContent = '❄ 再得 ' + (iceHigh - g.points) + ' 分寒潮升级（18%）';
     }
   }
   if (g.phase === 'menu') menuState();
@@ -454,6 +633,7 @@ function hint() {
   const willOverLine = !!(preview && preview.overLine && !preview.matches.length);
   const willMatch = !!(preview && preview.matches.length);
   const overSec = g.overflowing ? (g.overflowRemaining / 1000).toFixed(1) : '';
+  const urgentTime = g.settings.timed && g.timeLeftMs <= 10000;
   let msg = g.up
     ? '重力反转 · 正在上浮'
     : g.phase === 'pick'
@@ -472,16 +652,22 @@ function hint() {
             ? '注意：落入此列将越过红线并开启 5 秒倒计时！'
             : willMatch
               ? '✨ 落入此列可立即触发横向消除！'
-              : g.current === 9
-                ? '金色管理员 · 万能百搭，可与任意同排相邻凑三连！'
-                : g.currentFrozen
-                  ? '❄ 冰封山团团 · 无法换位，参与三连先碎冰留原地，相邻消除也可破冰'
-                  : touch()
-                    ? '轻点投放 · 拖动选列后松手投放'
-                    : '← → 选列　空格/回车投放　1 / 2 / 3 技能　P 暂停';
+              : urgentTime
+                ? '⏱ 最后 10 秒冲刺！打出 2+ Combo 可奖励加时！'
+                : g.current === 9
+                  ? '金色管理员 · 万能百搭，可与任意同排相邻凑三连！'
+                  : g.currentFrozen
+                    ? '❄ 冰封山团团 · 无法换位，参与三连先碎冰留原地，相邻消除也可破冰'
+                    : touch()
+                      ? g.settings.hold
+                        ? '轻点投放 · 点「暂存」换手牌 · 拖动选列后松手'
+                        : '轻点投放 · 拖动选列后松手投放'
+                      : g.settings.hold
+                        ? '← → 选列　空格/回车投放　C/Shift 暂存　1/2/3 技能　P 暂停'
+                        : '← → 选列　空格/回车投放　1 / 2 / 3 技能　P 暂停';
   if (g.phase === 'pick' && !frozenCursor && !touch()) msg += '　WASD 移动，空格确认，右键取消';
   if (msg !== $('hint').textContent) $('hint').textContent = msg;
-  $('hint').classList.toggle('warning', full || frozenCursor || g.overflowing || willOverLine);
+  $('hint').classList.toggle('warning', full || frozenCursor || g.overflowing || willOverLine || urgentTime);
 }
 function event(name, val) {
   if (!g) return;
@@ -498,10 +684,10 @@ function event(name, val) {
     comboTimer = 0;
     $('combo').classList.remove('pop');
     $('toast').hidden = true;
+    $('blitzDelta').hidden = true;
     if (name !== 'menu') sound('start');
   } else if (name === 'state' && g.phase === 'aim') {
-    if (g.drops) saveCheckpoint();
-    // Execute buffered drop only when safe (not overflowing and target column not full).
+    if (g.drops || g.holdsUsed) saveCheckpoint();
     if (bufferedDropUntil > time) {
       bufferedDropUntil = 0;
       if (!g.overflowing && !g.board[g.col]) {
@@ -513,6 +699,12 @@ function event(name, val) {
         }
       }
     }
+  } else if (name === 'hold') {
+    sound('hold');
+    checkAchievements('hold', null);
+  } else if (name === 'holdLocked') {
+    sound('bad');
+    toast('本回合已暂存过，投放后再互换');
   } else if (name === 'unlock') {
     sound('unlock');
     toast(
@@ -528,13 +720,36 @@ function event(name, val) {
     );
   } else if (name === 'ice') {
     sound('unlock');
+    const high = g.mode === 'blitz' ? 0.16 : 0.18;
     toast(
-      val >= 0.18 ? '❄ 寒潮升级！冰封概率升至 18%' : '❄ 寒潮来袭！出现冰封山团团（无法换位）',
+      val >= high
+        ? '❄ 寒潮升级！冰封概率升至 ' + Math.round(val * 100) + '%'
+        : '❄ 寒潮来袭！出现冰封山团团（无法换位）',
       0,
       2500,
     );
   } else if (name === 'bonus') {
     sound('bonus');
+  } else if (name === 'timeAdd') {
+    sound('timeAdd');
+    const el = $('blitzDelta');
+    el.textContent = '+' + val + 's!';
+    el.hidden = false;
+    el.style.animation = 'none';
+    void el.offsetWidth;
+    el.style.animation = '';
+    clearTimeout(blitzDeltaTimer);
+    blitzDeltaTimer = setTimeout(() => (el.hidden = true), 1000);
+    fly.push({
+      x: g.cols / 2,
+      y: 2.3,
+      t: time,
+      text: '+' + val + 's!',
+      isTime: true,
+    });
+    checkAchievements('timeAdd', val);
+  } else if (name === 'timeWarn') {
+    sound('warn', val <= 3 ? 1 : 2);
   } else if (name === 'danger') {
     bufferedDropUntil = 0;
     sound('danger');
@@ -544,11 +759,21 @@ function event(name, val) {
     sound('warn', val);
   } else if (name === 'safe') {
     sound('safe');
-    toast('✓ 危机解除，安全回到红线以下！', 0, 1250);
+    toast(
+      typeof val === 'number' && val <= 1500
+        ? '⚡ 极限自救！安全回到红线以下！'
+        : '✓ 危机解除，安全回到红线以下！',
+      0,
+      1350,
+    );
+    checkAchievements('safe', val);
   } else if (name === 'thaw') {
     sound('shatter');
     triggerShake(4.5, 160);
     for (const i of val) burst(i, 12, false, true);
+    checkAchievements('thaw', val);
+  } else if (name === 'wave') {
+    checkAchievements('wave', val);
   } else if (name === 'flash') {
     if (g.groups.length) sound('pop', g.direct ? 0 : g.combo);
     if (g.direct) triggerShake(7.5, 240);
@@ -572,16 +797,19 @@ function event(name, val) {
         y: Math.floor(group[0] / g.cols) + 1.5,
         t: time,
         pts: group.length,
+        bonus: g.lastWaveBonus,
         combo: g.combo,
       });
     }
     if (!reduced.matches)
       $('score').animate?.([{ transform: 'scale(1.2)' }, { transform: 'scale(1)' }], { duration: 275 });
+    checkAchievements('score', val);
   } else if (name === 'land') {
     for (const m of val) spring[m.to] = { t: time, up: g.up };
   } else if (name === 'over') {
     bufferedDropUntil = 0;
     finish();
+    checkAchievements('over', val);
     duckBgm(1300);
     sound('over');
     triggerShake(9, 300);
@@ -620,15 +848,18 @@ function showDialog(which) {
     if (!backTo) historyTab = activeMode();
     showRecords();
   }
+  if (which === 'ach') renderAchievements();
   if (which === 'theme') renderThemeGrid();
   if (which === 'pause')
-    $('quit').textContent = g.drops
-      ? persistent
-        ? '保存并返回主菜单'
-        : '返回主菜单（临时存档）'
-      : '返回主菜单';
+    $('quit').textContent =
+      g.drops || g.holdsUsed
+        ? persistent
+          ? '保存并返回主菜单'
+          : '返回主菜单（临时存档）'
+        : '返回主菜单';
   $('heading').textContent = {
     history: '本机战绩',
+    ach: '成就图鉴',
     theme: '选择主题背景',
     fresh: '开始新对局？',
     help: '玩法说明',
@@ -637,13 +868,18 @@ function showDialog(which) {
     pause: '暂停一下',
   }[which];
   $('close').hidden = which === 'over';
-  for (const id of ['help', 'share', 'over', 'pause', 'history', 'fresh', 'theme'])
+  for (const id of ['help', 'share', 'over', 'pause', 'history', 'ach', 'fresh', 'theme'])
     $(id + 'Panel').hidden = which !== id;
   if (which === 'over') {
-    $('resultText').textContent = 'OVERFLOW · 越过红线超时啦！';
+    $('resultText').textContent =
+      g.endReason === 'timeout'
+        ? 'TIME UP · 120 秒极速冲分结束！'
+        : 'OVERFLOW · 越过红线超时啦！';
     $('dropLine').textContent = modeName(g.mode, g.daily) + ' · 共投放 ' + g.drops + ' 次';
     const statParts = [];
+    if (g.blitzAddedMs) statParts.push('加时 +' + Math.round(g.blitzAddedMs / 1000) + 's');
     if (g.skillsUsed) statParts.push('技能 ' + g.skillsUsed + ' 次');
+    if (g.holdsUsed) statParts.push('暂存 ' + g.holdsUsed + ' 次');
     if (g.iceBroken) statParts.push('破冰 ' + g.iceBroken + ' 次');
     if (g.wildCleared) statParts.push('管理员消除 ' + g.wildCleared + ' 次');
     $('statLine').hidden = !statParts.length;
@@ -657,7 +893,7 @@ function showDialog(which) {
       g.phase === 'over'
         ? g.mode === 'daily'
           ? '我在 ' + g.daily + ' 今日挑战得了 ' + g.points + ' 分，同盘来战！'
-          : '我得了 ' + g.points + ' 分，扫码来挑战！'
+          : '我在' + modeName(g.mode) + '得了 ' + g.points + ' 分，扫码来挑战！'
         : '扫码即可开玩，或把链接发给朋友。';
     $('url').value = url;
     $('native').hidden = !navigator.share;
@@ -668,6 +904,7 @@ function showDialog(which) {
   $(
     {
       history: 'historyDone',
+      ach: 'achDone',
       theme: 'themeDone',
       fresh: 'cancelNew',
       pause: 'resume',
@@ -716,8 +953,7 @@ function launch() {
   else start(selected);
 }
 function home() {
-  // Let only in-flight animations settle before leaving through Pause without burning red-line time.
-  if (g.phase !== 'over' && g.drops) {
+  if (g.phase !== 'over' && (g.drops || g.holdsUsed)) {
     if (g.duration) g.settleAnimations();
     saveCheckpoint();
   }
@@ -731,11 +967,10 @@ function act(n) {
 }
 function shareText() {
   if (g.phase === 'over') {
-    const stats =
-      '最高 ' +
-      g.highest +
-      ' 连击' +
-      (g.iceBroken ? ' · 破冰 ' + g.iceBroken + ' 次' : '');
+    const bits = ['最高 ' + g.highest + ' 连击'];
+    if (g.blitzAddedMs) bits.push('连击加时 +' + Math.round(g.blitzAddedMs / 1000) + 's');
+    if (g.iceBroken) bits.push('破冰 ' + g.iceBroken + ' 次');
+    const stats = bits.join(' · ');
     if (g.mode === 'daily')
       return (
         '🐾 《消除！山团团！》今日挑战（' +
@@ -761,7 +996,16 @@ function shareText() {
 $('start').onclick = launch;
 $('again').onclick = $('restart').onclick = () => start(g.mode);
 $('history').onclick = () => showDialog('history');
-$('historyDone').onclick = $('cancelNew').onclick = $('themeDone').onclick = closeDialog;
+$('achBtn').onclick = () => {
+  awaken();
+  sound('tap');
+  showDialog('ach');
+};
+$('historyDone').onclick =
+  $('achDone').onclick =
+  $('cancelNew').onclick =
+  $('themeDone').onclick =
+    closeDialog;
 document.querySelectorAll('#historyTabs button').forEach(
   (btn) =>
     (btn.onclick = () => {
@@ -771,9 +1015,23 @@ document.querySelectorAll('#historyTabs button').forEach(
       sound('tap');
     }),
 );
+document.querySelectorAll('#achTabs button').forEach(
+  (btn) =>
+    (btn.onclick = () => {
+      achCat = btn.dataset.cat;
+      renderAchievements();
+      awaken();
+      sound('tap');
+    }),
+);
+$('holdBtn').onclick = () => {
+  awaken();
+  g.holdPiece();
+};
 $('fresh').onclick = () => showDialog('fresh');
 $('newGrowth').onclick = () => start('growth');
 $('newDaily').onclick = () => start('daily');
+$('newBlitz').onclick = () => start('blitz');
 $('newClassic').onclick = () => start('classic');
 $('card').onclick = exportCard;
 $('bgBtn').onclick = () => {
@@ -873,7 +1131,7 @@ window.addEventListener('storage', (e) => {
   if (e.key === 'orbipom.best' || e.key === 'orbipom.bests') {
     const stored = readJSON('bests');
     if (stored) {
-      for (const m of ['growth', 'daily', 'classic']) {
+      for (const m of ALL_MODES) {
         bests[m] = Math.max(bests[m], Number(stored[m]) || 0);
       }
     }
@@ -913,6 +1171,8 @@ window.addEventListener('keydown', (e) => {
       'd',
       'w',
       's',
+      'c',
+      'shift',
       'arrowup',
       'arrowdown',
       'arrowleft',
@@ -941,13 +1201,16 @@ window.addEventListener('keydown', (e) => {
     showDialog('pause');
     return;
   }
+  if (key === 'c' || key === 'shift') {
+    if (g.phase === 'aim' && g.settings.hold) g.holdPiece();
+    return;
+  }
   if (['1', '2', '3'].includes(key)) {
     act(+key);
     return;
   }
   const x = key === 'arrowleft' || key === 'a' ? -1 : key === 'arrowright' || key === 'd' ? 1 : 0;
   const y = key === 'arrowup' || key === 'w' ? -1 : key === 'arrowdown' || key === 's' ? 1 : 0;
-  // Allow pre-aiming and brief drop buffering during animations for responsive feel.
   if (!['aim', 'pick'].includes(g.phase)) {
     if (x) g.col = Math.min(g.cols - 1, Math.max(0, g.col + x));
     if ((key === ' ' || key === 'enter') && !e.repeat && !g.up && g.phase !== 'over') {
@@ -1026,7 +1289,6 @@ board.onpointerup = (e) => {
   aim(e);
   if (g.phase === 'pick') {
     if (!cell.inGrid) return;
-    // Direct drag-to-swap between two valid non-frozen tiles!
     if (
       activeSwapDrag &&
       activeSwapDrag.moved &&
@@ -1268,7 +1530,6 @@ function draw() {
       4.5,
     );
   }
-  // Subtle amber warning tint in row 0 for columns at 7 tiles (touching red line).
   if (!g.up) {
     for (let c = 0; c < cols; c++) {
       if (!g.board[c] && g.board[c + cols]) {
@@ -1287,12 +1548,11 @@ function draw() {
     }
   }
 
-  // Upward gravity-flip light streams for visual punch.
   if (g.up && soft) {
     ctx.save();
     for (let c = 0; c < cols; c++) {
       const x = c * 100 + 50;
-      const offset = ((time * 0.45 + c * 97) % 720);
+      const offset = (time * 0.45 + c * 97) % 720;
       const y = VIRTUAL_H - offset;
       const gStream = ctx.createLinearGradient(x, y - 90, x, y + 30);
       gStream.addColorStop(0, 'rgba(182, 240, 255, 0)');
@@ -1311,7 +1571,6 @@ function draw() {
   for (let y = 2; y <= ROWS; y++)
     for (let x = 1; x < cols; x++) sparkle(100 * x, 100 * y, 4.5, '#a88ac270');
 
-  // Top incoming piece header tray.
   box(0, 0, W, 98, 12, '#271949');
   if (idle) {
     const x = g.col * 100;
@@ -1367,7 +1626,9 @@ function draw() {
       : g.up
         ? '重力反转'
         : g.phase === 'over'
-          ? 'OVERFLOW'
+          ? g.endReason === 'timeout'
+            ? 'TIME UP'
+            : 'OVERFLOW'
           : g.direct
             ? '清除底行'
             : '换位中';
@@ -1379,7 +1640,6 @@ function draw() {
     tile(g.current, g.col * 100 + 50, 49 + wave * 2, 0.92, 0.92 - 0.022 * wave, 0, true, g.currentFrozen);
   }
 
-  // Board tiles.
   const dt = g.duration ? g.elapsed / g.duration : 0;
   for (let i = 0; i < cells; i++) {
     const type = g.board[i];
@@ -1427,7 +1687,6 @@ function draw() {
       cracking ? Math.max(0, 1 - dt * 1.15) : 1,
     );
     ctx.globalAlpha = 1;
-    // Highlight tiles that will immediately form a horizontal 3+ match upon dropping in current col.
     if (idle && previewMatchSet.has(i)) {
       const glow = 0.55 + 0.45 * Math.sin(time * 0.01) * soft;
       box(
@@ -1442,7 +1701,6 @@ function draw() {
       );
       sparkle(x + 32, y - 32, 7 + 2 * glow, '#fff5a6');
     }
-    // Breathing red danger ring on top-row overflowing tile.
     if (overSet.has(i)) {
       box(
         x - 47,
@@ -1457,7 +1715,6 @@ function draw() {
     }
   }
 
-  // Moving tiles.
   for (let k = 0; k < g.moves.length; k++) {
     const { from, to, type, frozen } = g.moves[k];
     const a = ((from % cols) + cols) % cols,
@@ -1484,7 +1741,7 @@ function draw() {
     );
   }
 
-  // Red warning line right below the top row (row 0 / row 1 boundary at y = 200).
+  // Red warning line right below the top row (y = 200).
   ctx.save();
   if (overflowing) {
     ctx.shadowColor = '#ff2652';
@@ -1510,7 +1767,6 @@ function draw() {
     ctx.lineTo(W - 6, RED_LINE_Y);
     ctx.stroke();
     ctx.setLineDash([]);
-    // Small red danger markers at left and right ends of the red line.
     ctx.fillStyle = '#ff5c7ee0';
     ctx.beginPath();
     ctx.moveTo(4, RED_LINE_Y - 7);
@@ -1527,10 +1783,8 @@ function draw() {
   }
   ctx.restore();
 
-  // Swap picker highlights & direct drag-to-swap connector.
   if (picking) {
-    const firstHighlight =
-      swapDrag && swapDrag.moved ? swapDrag.startIdx : g.picked;
+    const firstHighlight = swapDrag && swapDrag.moved ? swapDrag.startIdx : g.picked;
     for (const [index, color] of [
       [firstHighlight, '#ffdc48'],
       [g.cursor, g.frozen[g.cursor] ? '#ff8ea8' : '#78ffdb'],
@@ -1580,7 +1834,6 @@ function draw() {
     }
   }
 
-  // Red-line countdown pill centered right on the red line whenever overflowing.
   if (overflowing && g.phase !== 'over') {
     const ratio = Math.max(0, Math.min(1, remain / OVERFLOW_MS));
     const urgent = remain <= 2000;
@@ -1596,14 +1849,7 @@ function draw() {
     box(px, py, pillW, pillH, 22, '#2d0b1eee', urgent ? '#ff9eb2' : '#ff5f80', 3.5);
     const barW = (pillW - 14) * ratio;
     if (barW > 4) {
-      box(
-        px + 7,
-        py + 7,
-        barW,
-        pillH - 14,
-        15,
-        urgent ? '#ff2952d8' : '#e63360bb',
-      );
+      box(px + 7, py + 7, barW, pillH - 14, 15, urgent ? '#ff2952d8' : '#e63360bb');
     }
     ctx.font = '900 25px "Trebuchet MS",system-ui,sans-serif';
     ctx.textAlign = 'center';
@@ -1614,7 +1860,6 @@ function draw() {
     ctx.textBaseline = 'alphabetic';
   }
 
-  // Particles and floating score popups.
   particles = particles.filter((p) => time - p.t < p.life);
   for (const p of particles) {
     const elapsed = (time - p.t) / 1000,
@@ -1625,19 +1870,38 @@ function draw() {
     if (p.star) sparkle(x, y, p.size * (1 - r * 0.65), p.color);
     else box(x, y, p.size * 0.85, p.size * 0.85, 3, p.color);
   }
-  fly = fly.filter((p) => time - p.t < 730);
+  fly = fly.filter((p) => time - p.t < 820);
   for (const p of fly) {
-    const r = (time - p.t) / 730;
-    const bonusSize = p.combo >= 3 ? 54 : 48;
-    ctx.font = '1000 ' + bonusSize + 'px system-ui';
+    const r = (time - p.t) / 820;
+    const yPos = p.y * 100 - r * 68;
     ctx.textAlign = 'center';
-    ctx.globalAlpha = Math.min(1, (1 - r) * 2);
-    ctx.lineWidth = 8;
+    ctx.globalAlpha = Math.min(1, (1 - r) * 2.1);
     ctx.lineJoin = 'round';
+    if (p.isTime) {
+      ctx.font = '1000 50px "Trebuchet MS",system-ui';
+      ctx.lineWidth = 8;
+      ctx.strokeStyle = '#114d52';
+      ctx.fillStyle = '#7dffe2';
+      ctx.strokeText(p.text, p.x * 100, yPos);
+      ctx.fillText(p.text, p.x * 100, yPos);
+      continue;
+    }
+    const bonusSize = p.combo >= 3 ? 52 : 46;
+    ctx.font = '1000 ' + bonusSize + 'px system-ui';
+    ctx.lineWidth = 8;
     ctx.strokeStyle = p.combo >= 3 ? '#7f164c' : '#661a69';
     ctx.fillStyle = p.combo >= 3 ? '#aefeff' : '#fff39a';
-    ctx.strokeText('+' + p.pts, p.x * 100, p.y * 100 - r * 65);
-    ctx.fillText('+' + p.pts, p.x * 100, p.y * 100 - r * 65);
+    const totalPts = p.pts + (p.bonus || 0);
+    ctx.strokeText('+' + totalPts, p.x * 100, yPos);
+    ctx.fillText('+' + totalPts, p.x * 100, yPos);
+    if (p.bonus > 0) {
+      ctx.font = '900 24px system-ui';
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = '#4f1252';
+      ctx.fillStyle = '#ffdf73';
+      ctx.strokeText('连击 +' + p.bonus, p.x * 100, yPos + 30);
+      ctx.fillText('连击 +' + p.bonus, p.x * 100, yPos + 30);
+    }
   }
   ctx.globalAlpha = 1;
   ctx.restore();
@@ -1657,7 +1921,8 @@ function frame(now) {
     const dt = previous ? Math.min(now - previous, 85) : 0;
     time += dt;
     g.tick(dt);
-    if (g.overflowing && now - lastHintUpdate >= 100) {
+    if (g.settings.timed) syncBlitzBar();
+    if ((g.overflowing || (g.settings.timed && g.timeLeftMs <= 10000)) && now - lastHintUpdate >= 100) {
       hint();
       lastHintUpdate = now;
     }
@@ -1685,6 +1950,7 @@ setInterval(() => {
     updateDailyMeta();
   }
 }, 1000);
+saveAch();
 soundButton();
 bgmButton();
 applyBg(false);
@@ -1720,7 +1986,6 @@ async function makeCard(record) {
   sky.src = bg.src;
   const logo = document.querySelector('h1 img');
   const { level } = rules(record.mode, record.points);
-  // Showcase the actual roster unlocked in this run (including golden Administrator at 200+ pts).
   const lineup =
     record.mode === 'classic' || level === 0
       ? [3, 2, 1, 5, 4]
@@ -1781,6 +2046,7 @@ async function makeCard(record) {
     label(String(value), x, 832, 54, cream, 325);
   }
   const extras = [];
+  if (record.blitzAddedMs) extras.push('连击加时 +' + Math.round(record.blitzAddedMs / 1000) + 's');
   if (level >= 4) extras.push('解锁金色管理员');
   else if (level > 0) extras.push('解锁至 ' + petNames[5 + level]);
   if (record.skillsUsed) extras.push('技能 ' + record.skillsUsed + ' 次');

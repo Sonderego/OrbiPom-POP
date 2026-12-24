@@ -159,26 +159,33 @@ const OrbiAudio = (() => {
       }
       return;
     }
-    if (type === 'unlock' || type === 'record') {
+    if (type === 'unlock' || type === 'record' || type === 'achieve') {
       const seq =
-        type === 'record'
+        type === 'achieve'
           ? [
-              [0, 784, 0.08, 0.24],
-              [0.075, 988, 0.08, 0.24],
-              [0.15, 1175, 0.09, 0.26],
-              [0.23, 1568, 0.22, 0.3],
+              [0, 523, 0.065, 0.24],
+              [0.06, 784, 0.065, 0.25],
+              [0.12, 1047, 0.08, 0.26],
+              [0.19, 1319, 0.24, 0.3],
             ]
-          : [
-              [0, 523, 0.07, 0.24],
-              [0.065, 659, 0.07, 0.24],
-              [0.13, 784, 0.08, 0.26],
-              [0.2, 1047, 0.18, 0.28],
-            ];
+          : type === 'record'
+            ? [
+                [0, 784, 0.08, 0.24],
+                [0.075, 988, 0.08, 0.24],
+                [0.15, 1175, 0.09, 0.26],
+                [0.23, 1568, 0.22, 0.3],
+              ]
+            : [
+                [0, 523, 0.07, 0.24],
+                [0.065, 659, 0.07, 0.24],
+                [0.13, 784, 0.08, 0.26],
+                [0.2, 1047, 0.18, 0.28],
+              ];
       for (const [offset, freq, dur, vol] of seq) {
         const osc = audio.createOscillator(),
           g = audio.createGain(),
           at = t + offset;
-        osc.type = type === 'record' ? 'sine' : 'triangle';
+        osc.type = type === 'unlock' ? 'triangle' : 'sine';
         osc.frequency.setValueAtTime(freq, at);
         g.gain.setValueAtTime(0.001, at);
         g.gain.linearRampToValueAtTime(vol, at + 0.008);
@@ -210,6 +217,14 @@ const OrbiAudio = (() => {
         ],
         tap: [[0, 660, 0.064, 880]],
         unpick: [[0, 540, 0.058, 410]],
+        hold: [
+          [0, 520, 0.045, 760],
+          [0.045, 760, 0.055, 620],
+        ],
+        timeAdd: [
+          [0, 1047, 0.055],
+          [0.055, 1568, 0.12],
+        ],
         bad: [[0, 210, 0.09, 150]],
         bonus: [
           [0, 880, 0.055],
