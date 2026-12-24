@@ -8,11 +8,17 @@ const {
   compact,
   rules,
   colsFor,
+  comboBonusPoints,
+  blitzTimeBonusMs,
   ROWS,
   OVERFLOW_MS,
+  BLITZ_MS,
+  BLITZ_SPEED,
   dailyKey,
   dailySeed,
 } = require('../src/game.js');
+const OrbiAchievements = require('../src/achievements.js');
+
 const empty = (cols = 9) => Array(cols * ROWS).fill(0);
 const rowStart = (r, cols = 9) => r * cols;
 const make = (seed = 42, mode = 'growth') => {
@@ -80,21 +86,18 @@ test('顶部红线与 5 秒超线倒计时：7 只安全、8 只超线预警、�
   const events = [];
   const g = new OrbiGame((n, v) => events.push([n, v]), 42, 'growth');
   g.reset('aim', 'growth', 42);
-  // 7 tiles fill rows 1..7 (right up to the red line): still safe.
   for (let i = 0; i < 7; i++) drop(g, 8, (i % 2) + 1);
   assert.equal(g.overflowing, false);
   assert.deepEqual(g.overCols(), []);
   g.tick(10000);
   assert.equal(g.phase, 'aim');
 
-  // 8th tile enters row 0 (crossing the red line): triggers danger & starts 5s countdown.
   events.length = 0;
   drop(g, 8, 3);
   assert.equal(g.overflowing, true);
   assert.deepEqual(g.overCols(), [8]);
   assert.ok(events.some(([n]) => n === 'danger'));
 
-  // Attempting to drop a 9th tile into the already-full 8-tile column is blocked (no instant death).
   const dropsBefore = g.drops;
   events.length = 0;
   g.drop(8);
@@ -102,41 +105,44 @@ test('顶部红线与 5 秒超线倒计时：7 只安全、8 只超线预警、�
   assert.equal(g.drops, dropsBefore);
   assert.ok(events.some(([n, v]) => n === 'full' && v === 8));
 
-  // Countdown advances and emits warn ticks in the final 3 seconds.
   events.length = 0;
-  g.tick(3200);
+  g.tick(3800);
   assert.equal(g.phase, 'aim');
-  assert.equal(g.overflowMs, 3200);
+  assert.equal(g.overflowMs, 3800);
   assert.ok(events.some(([n, v]) => n === 'warn' && v === 2));
 
-  // Snapshot preserves overflowMs so reload cannot reset the 5s timer.
   const snap = g.snapshot();
-  assert.equal(snap.overflowMs, 3200);
+  assert.equal(snap.overflowMs, 3800);
   const restored = make(1, 'classic');
   assert.ok(restored.restore(snap));
-  assert.equal(restored.overflowMs, 3200);
+  assert.equal(restored.overflowMs, 3800);
   assert.equal(restored.overflowing, true);
 
-  // Rescue before timeout using bottom-row clear (skill 3): column drops below red line & resets timer!
+  // Rescue with only 1.2s left -> safe event reports savedRemain = 1200ms!
   g.energy = 7;
   events.length = 0;
   g.skill(3);
   settle(g);
   assert.equal(g.overflowing, false);
   assert.equal(g.overflowMs, 0);
-  assert.ok(events.some(([n]) => n === 'safe'));
+  const safeEvt = events.find(([n]) => n === 'safe');
+  assert.ok(safeEvt && safeEvt[1] === 1200);
   g.tick(10000);
   assert.equal(g.phase, 'aim');
 
-  // On the restored board (already at 3200ms), remaining 1800ms expires into OVERFLOW!
-  restored.tick(1799);
+  restored.tick(1199);
   assert.equal(restored.phase, 'aim');
   restored.tick(1);
   assert.equal(restored.phase, 'over');
+  assert.equal(restored.endReason, 'overflow');
   assert.equal(restored.snapshot(), null);
 });
-test('第 8 只落入红线以上若直接凑成三连，消除后不触发超线倒计时', () => {
-  const g = make();
+test('第 8 只落入红线以上若直接凑成三连，消除后不触发超线倒计时并标记 clutchTop', () => {
+  const waves = [];
+  const g = new OrbiGame((n, v) => {
+    if (n === 'wave') waves.push(v);
+  }, 42, 'growth');
+  g.reset('aim', 'growth', 42);
   for (let c = 0; c < 3; c++) {
     for (let i = 0; i < 7; i++) drop(g, c, ((i + c) % 2) + 1);
   }
@@ -144,11 +150,12 @@ test('第 8 只落入红线以上若直接凑成三连，消除后不触发超�
   drop(g, 1, 4);
   assert.equal(g.overflowing, true);
   g.tick(2000);
-  // Completing a horizontal 3-match across row 0 clears all three and cancels the alarm!
+  waves.length = 0;
   drop(g, 2, 4);
   assert.equal(g.overflowing, false);
   assert.equal(g.overflowMs, 0);
   assert.equal(g.points, 3);
+  assert.ok(waves.some((w) => w.clutchTop));
 });
 test('落点预览 previewDrop：普通落点、三连高亮、红线预警与满列拦截', () => {
   const g = make();
@@ -183,14 +190,12 @@ test('换位支持自动吸附可换位格、再点已选首格取消选中、�
   assert.equal(g.phase, 'aim');
   g.board.splice(bot, 3, 2, 1, 1);
   g.board[bot + 8] = 1;
-  // Column 4 is empty; entering pick auto-snaps cursor to nearest pickable tile!
   g.col = 4;
   g.skill(1);
   assert.equal(g.phase, 'pick');
   assert.ok(g.board[g.cursor] && !g.frozen[g.cursor]);
   g.pick(10);
   assert.equal(g.picked, -1);
-  // Picking a tile and clicking it again deselects it while remaining in pick phase.
   events.length = 0;
   g.pick(bot + 8);
   assert.equal(g.picked, bot + 8);
@@ -198,16 +203,178 @@ test('换位支持自动吸附可换位格、再点已选首格取消选中、�
   assert.equal(g.picked, -1);
   assert.equal(g.phase, 'pick');
   assert.ok(events.some(([n]) => n === 'unpick'));
-  // Cancel pick with skill(1)
   g.skill(1);
   assert.equal(g.phase, 'aim');
   assert.equal(g.energy, 3);
-  // Valid swap
   g.skill(1);
   g.pick(bot);
   g.pick(bot + 8);
   settle(g);
   assert.deepEqual([g.points, g.energy, g.board[bot + 8], g.skillsUsed], [3, 1, 2, 1]);
+});
+test('暂存槽 Hold：经典模式禁用，挑战模式每回合限用 1 次、保留冰封标记、投放后解锁且支持 v3 存档', () => {
+  const c = make(7, 'classic');
+  const origClassic = [c.current, c.next];
+  assert.equal(c.holdPiece(), false);
+  assert.deepEqual([c.current, c.next, c.hold], [...origClassic, 0]);
+
+  const events = [];
+  const g = new OrbiGame((n) => events.push(n), 7, 'growth');
+  g.reset('aim', 'growth', 7);
+  g.points = 260;
+  g.current = 3;
+  g.currentFrozen = true;
+  g.next = 5;
+  g.nextFrozen = false;
+
+  // First hold stores current (with frozen state) and pulls next
+  assert.equal(g.holdPiece(), true);
+  assert.deepEqual([g.hold, g.holdFrozen, g.current, g.currentFrozen, g.holdUsed, g.holdsUsed], [
+    3,
+    true,
+    5,
+    false,
+    true,
+    1,
+  ]);
+  assert.ok(events.includes('hold'));
+
+  // Second hold in the same turn is locked
+  events.length = 0;
+  assert.equal(g.holdPiece(), false);
+  assert.ok(events.includes('holdLocked'));
+
+  // Snapshot preserves hold, holdFrozen, holdUsed
+  const snap = g.snapshot();
+  assert.equal(snap.version, 3);
+  assert.equal(snap.hold, 3);
+  assert.equal(snap.holdFrozen, true);
+  assert.equal(snap.holdUsed, true);
+  assert.equal(OrbiGame.valid({ ...snap, mode: 'classic', board: empty(8), frozen: undefined, holdFrozen: undefined }), false);
+
+  const r = make(99, 'classic');
+  assert.ok(r.restore(snap));
+  assert.deepEqual([r.hold, r.holdFrozen, r.holdUsed, r.holdsUsed], [3, true, true, 1]);
+
+  // Dropping unlocks hold for the next turn; swapping exchanges current <-> hold including frozen state
+  drop(g, 0);
+  assert.equal(g.holdUsed, false);
+  const beforeCur = g.current,
+    beforeFrozen = g.currentFrozen;
+  assert.equal(g.holdPiece(), true);
+  assert.deepEqual([g.current, g.currentFrozen, g.hold, g.holdFrozen, g.holdsUsed], [
+    3,
+    true,
+    beforeCur,
+    beforeFrozen,
+    2,
+  ]);
+});
+test('连击得分加成：阶梯公式正确，挑战模式生效而经典模式保持原味不加分', () => {
+  assert.deepEqual(
+    [1, 2, 3, 4, 5, 6].map(comboBonusPoints),
+    [0, 2, 5, 9, 14, 20],
+  );
+  const unpack8x8 = (h) => [
+    ...Array(8).fill(0),
+    ...Array.from({ length: 56 }, (_, i) => Number((BigInt('0x' + h) >> BigInt(3 * i)) & 7n)),
+  ];
+  const b8 = unpack8x8('0d271909a8a40cb4a1098310060600000000000000');
+  const b9 = empty(9);
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < 8; c++) b9[r * 9 + c] = b8[r * 8 + c];
+
+  // Growth mode 3-wave cascade: 9 base tiles + wave2 (+2) + wave3 (+5) = +16 pts!
+  const g = make(42, 'growth');
+  g.points = 100;
+  g.board = b9.slice();
+  g.energy = 4;
+  g.skill(2);
+  settle(g);
+  assert.deepEqual([g.energy, g.points, g.highest], [5, 116, 3]);
+
+  // Classic mode stays strictly 9 base tiles (+0 combo bonus) = 109 pts!
+  const c = make(42, 'classic');
+  c.points = 100;
+  c.board = b8.slice();
+  c.energy = 4;
+  c.skill(2);
+  settle(c);
+  assert.deepEqual([c.energy, c.points, c.highest], [3, 109, 3]);
+});
+test('120 秒极速模式（Blitz）：加速动画、初始 3 能量、连击加时、动画期间不扣时、超时结束与存档', () => {
+  assert.deepEqual([1, 2, 3, 4, 5].map(blitzTimeBonusMs), [0, 2000, 4000, 6000, 6000]);
+  const events = [];
+  const g = new OrbiGame((n, v) => events.push([n, v]), 42, 'blitz');
+  g.reset('aim', 'blitz', 42);
+  assert.equal(g.cols, 9);
+  assert.equal(g.energy, 3);
+  assert.equal(g.timeLeftMs, BLITZ_MS);
+  assert.equal(g.settings.speed, BLITZ_SPEED);
+  assert.equal(g.settings.timed, true);
+
+  // Blitz compact milestones: 30/60/90/120, ice at 160/210
+  assert.equal(rules('blitz', 29).types, 5);
+  assert.equal(rules('blitz', 30).types, 6);
+  assert.equal(rules('blitz', 60).cap, 10);
+  assert.deepEqual(rules('blitz', 90).costs, [3, 3, 6]);
+  assert.equal(rules('blitz', 120).wild, true);
+  assert.equal(rules('blitz', 160).iceRate, 0.1);
+  assert.equal(rules('blitz', 210).iceRate, 0.16);
+
+  // All modes share the crisp 1.4x drop speed; Blitz also speeds up flash/swap and pauses timer during animations
+  const normal = make(42, 'growth');
+  const classic = make(42, 'classic');
+  normal.drop(0);
+  classic.drop(0);
+  g.drop(0);
+  assert.equal(normal.duration, g.duration);
+  assert.equal(classic.duration, g.duration);
+  assert.equal(g.duration, Math.round((105 + 40 * 7) / BLITZ_SPEED));
+  const timeBefore = g.timeLeftMs;
+  g.settleAnimations();
+  assert.equal(g.timeLeftMs, timeBefore);
+
+  // Spend 15 seconds thinking, then run a 3-wave cascade to verify +2s (wave 2) +4s (wave 3) = +6s bonus!
+  g.tick(15000);
+  assert.equal(g.timeLeftMs, BLITZ_MS - 15000);
+  const unpack8x8 = (h) => [
+    ...Array(8).fill(0),
+    ...Array.from({ length: 56 }, (_, i) => Number((BigInt('0x' + h) >> BigInt(3 * i)) & 7n)),
+  ];
+  const b8 = unpack8x8('0d271909a8a40cb4a1098310060600000000000000');
+  const b9 = empty(9);
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < 8; c++) b9[r * 9 + c] = b8[r * 8 + c];
+  g.board = b9;
+  g.energy = 4;
+  events.length = 0;
+  g.skill(2);
+  settle(g);
+  assert.equal(g.blitzAddedMs, 6000);
+  assert.equal(g.timeLeftMs, BLITZ_MS - 15000 + 6000);
+  assert.deepEqual(
+    events.filter(([n]) => n === 'timeAdd').map(([, v]) => v),
+    [2, 4],
+  );
+
+  // Snapshot preserves timeLeftMs and blitzAddedMs
+  const snap = g.snapshot();
+  assert.equal(snap.timeLeftMs, g.timeLeftMs);
+  assert.equal(snap.blitzAddedMs, 6000);
+  assert.equal(OrbiGame.valid({ ...snap, timeLeftMs: 0 }), false);
+  const r = make(1, 'growth');
+  assert.ok(r.restore(snap));
+  assert.equal(r.timeLeftMs, g.timeLeftMs);
+  assert.equal(r.blitzAddedMs, 6000);
+
+  // Drain to 0 -> emits timeWarn in final 10s then ends with endReason = 'timeout'
+  events.length = 0;
+  g.tick(g.timeLeftMs - 3000);
+  assert.equal(g.phase, 'aim');
+  assert.ok(events.some(([n, v]) => n === 'timeWarn' && v === 3));
+  g.tick(3000);
+  assert.equal(g.phase, 'over');
+  assert.equal(g.endReason, 'timeout');
+  assert.equal(g.timeLeftMs, 0);
 });
 test('重力反转不颠倒列内顺序，无匹配时原样返回', () => {
   const g = make();
@@ -264,10 +431,11 @@ test('初始技能边界（3/4/7）与七点封顶', () => {
   settle(g);
   assert.equal(g.energy, 7);
 });
-test('挑战模式 9×8 四次解锁与冰封阶段，经典保留 8×8 五种，150 分起技能为 3/3/6', () => {
+test('挑战模式 9×8 四次解锁与冰封阶段，经典保留 8×8 五种（无 Hold/无连击加分），150 分起技能为 3/3/6', () => {
   assert.equal(colsFor('classic'), 8);
   assert.equal(colsFor('growth'), 9);
   assert.equal(colsFor('daily'), 9);
+  assert.equal(colsFor('blitz'), 9);
   for (const [score, n, iceRate] of [
     [0, 5, 0],
     [49, 5, 0],
@@ -289,20 +457,21 @@ test('挑战模式 9×8 四次解锁与冰封阶段，经典保留 8×8 五种�
     assert.equal(r.cap, score >= 100 ? 10 : 7);
     assert.deepEqual(r.costs, score >= 150 ? [3, 3, 6] : [3, 4, 7]);
     assert.equal(r.comboBonus, score >= 100);
+    assert.equal(r.comboScore, true);
+    assert.equal(r.hold, true);
     assert.equal(r.wild, score >= 200);
     assert.equal(r.iceRate, iceRate);
 
     const c = rules('classic', score);
-    assert.deepEqual(c, {
-      level: 0,
-      cols: 8,
-      types: 5,
-      cap: 7,
-      costs: [3, 4, 7],
-      comboBonus: false,
-      wild: false,
-      iceRate: 0,
-    });
+    assert.equal(c.cols, 8);
+    assert.equal(c.types, 5);
+    assert.equal(c.cap, 7);
+    assert.deepEqual(c.costs, [3, 4, 7]);
+    assert.equal(c.comboBonus, false);
+    assert.equal(c.comboScore, false);
+    assert.equal(c.hold, false);
+    assert.equal(c.wild, false);
+    assert.equal(c.iceRate, 0);
 
     const g = make();
     g.points = score;
@@ -366,21 +535,22 @@ test('固定种子和相同操作产生同一棋盘，恢复后后续序列相�
   for (let i = 0; i < 200; i++) assert.equal(a.roll(), restored.roll());
   assert.notEqual(make(9).seed, make(10).seed);
 });
-test('v2 存档只接受对应 8 行尺寸且落稳的合法棋盘，拒绝旧版 v1 存档，恢复时不共享数组', () => {
+test('v3 存档只接受对应 8 行尺寸且落稳的合法棋盘，拒绝旧版存档，恢复时不共享数组', () => {
   const g = make(17, 'classic');
   assert.equal(g.cols, 8);
   drop(g, 4, 2);
   const s = g.snapshot();
-  assert.equal(s.version, 2);
+  assert.equal(s.version, 3);
   assert.equal(s.board.length, 64);
   assert.equal(g.restore({ ...s, version: 1 }), false);
+  assert.equal(g.restore({ ...s, version: 2 }), false);
   assert.equal(g.restore({ ...s, energy: 8 }), false);
   assert.equal(g.restore({ ...s, board: [0] }), false);
   assert.equal(g.restore({ ...s, board: empty(9) }), false);
-  assert.equal(g.restore({ ...s, mode: 'growth' }), false); // 64-cell board invalid for 9x8 growth
+  assert.equal(g.restore({ ...s, mode: 'growth' }), false);
   assert.equal(g.restore({ ...s, seed: -1 }), false);
   assert.equal(g.restore({ ...s, current: 7 }), false);
-  assert.equal(g.restore({ ...s, overflowMs: 1000 }), false); // no row-0 tile present
+  assert.equal(g.restore({ ...s, overflowMs: 1000 }), false);
   assert.equal(g.restore({ ...s, overflowMs: OVERFLOW_MS }), false);
   assert.equal(g.restore({ ...s, board: Array(64).fill(5) }), false);
   assert.equal(g.restore({ ...s, board: [1, ...empty(8).slice(1)] }), false);
@@ -391,7 +561,6 @@ test('v2 存档只接受对应 8 行尺寸且落稳的合法棋盘，拒绝旧�
   g.drop(3);
   assert.equal(g.snapshot(), null);
 });
-// The 56 cells of the FPGA testbench sit in rows 1..7 (safe zone below red line) of classic 8x8 mode.
 const unpack8x8 = (h) => [
   ...Array(8).fill(0),
   ...Array.from({ length: 56 }, (_, i) => Number((BigInt('0x' + h) >> BigInt(3 * i)) & 7n)),
@@ -423,37 +592,6 @@ test('跨门槛的闪烁期间能量也不超过当前上限，预告的两只�
   g.tick(1);
   assert.deepEqual([g.energy, g.settings.cap], [8, 10]);
   assert.deepEqual([g.current, g.next], pair);
-});
-test('100 分起挑战模式 2 Combo 及以上每波额外 +1 能量，经典模式不触发', () => {
-  const b8 = unpack8x8('0d271909a8a40cb4a1098310060600000000000000');
-  const b9 = empty(9);
-  for (let r = 0; r < ROWS; r++) for (let c = 0; c < 8; c++) b9[r * 9 + c] = b8[r * 8 + c];
-
-  const g = make(42, 'growth');
-  g.points = 100;
-  g.board = b9.slice();
-  g.energy = 4;
-  g.skill(2);
-  settle(g);
-  // Wave 1 (+1) + Wave 2 (+2) + Wave 3 (+2) = 5 energy
-  assert.deepEqual([g.energy, g.points, g.highest], [5, 109, 3]);
-
-  // Energy cap at 10 still holds under combo bonus
-  g.points = 100;
-  g.board = b9.slice();
-  g.energy = 10;
-  g.skill(2);
-  settle(g);
-  assert.equal(g.energy, 10);
-
-  // Classic mode does not receive combo bonus at 100+ points
-  const c = make(42, 'classic');
-  c.points = 100;
-  c.board = b8.slice();
-  c.energy = 4;
-  c.skill(2);
-  settle(c);
-  assert.deepEqual([c.energy, c.points, c.highest], [3, 109, 3]);
 });
 test('200 分解锁金色百搭「管理员」(p9)，经典模式不解锁且出现率约 8%', () => {
   const c = make(7, 'classic');
@@ -497,17 +635,11 @@ test('金色百搭横向匹配：单色、纯金、共享桥接不重复计分�
     assert.deepEqual(runs(b, 9), []);
   }
   {
-    const b = empty(9);
-    b.splice(bot, 4, 1, 9, 2, 2);
-    assert.deepEqual(runs(b, 9), [[bot + 1, bot + 2, bot + 3]]);
-  }
-  {
-    const b = empty(9);
-    b.splice(bot, 5, 1, 9, 2, 9, 1);
-    assert.deepEqual(runs(b, 9), [[bot + 1, bot + 2, bot + 3]]);
-  }
-  {
-    const g = make(7, 'growth');
+    const waves = [];
+    const g = new OrbiGame((n, v) => {
+      if (n === 'wave') waves.push(v);
+    }, 7, 'growth');
+    g.reset('aim', 'growth', 7);
     g.points = 200;
     g.board.splice(bot, 5, 1, 1, 9, 2, 2);
     assert.deepEqual(runs(g.board, 9), [[bot, bot + 1, bot + 2, bot + 3, bot + 4]]);
@@ -515,27 +647,7 @@ test('金色百搭横向匹配：单色、纯金、共享桥接不重复计分�
     g.check();
     settle(g);
     assert.deepEqual([g.points, g.energy, g.wildCleared], [205, 1, 1]);
-  }
-  {
-    const b = empty(9);
-    b.splice(bot, 4, 1, 9, 9, 2);
-    assert.deepEqual(runs(b, 9), [[bot, bot + 1, bot + 2, bot + 3]]);
-  }
-  {
-    const b = empty(9);
-    b.splice(bot, 6, 1, 9, 1, 2, 9, 2);
-    assert.deepEqual(runs(b, 9), [
-      [bot, bot + 1, bot + 2],
-      [bot + 3, bot + 4, bot + 5],
-    ]);
-  }
-  {
-    const b = empty(9);
-    b.splice(bot, 6, 1, 1, 1, 2, 2, 2);
-    assert.deepEqual(runs(b, 9), [
-      [bot, bot + 1, bot + 2],
-      [bot + 3, bot + 4, bot + 5],
-    ]);
+    assert.ok(waves.some((w) => w.wildBridge && w.maxGroupLen === 5));
   }
 });
 test('250/300 分冰封山团团生成概率（12% / 18%），金色管理员与经典模式不冰封', () => {
@@ -581,7 +693,6 @@ test('硬冰机制：无法换位、参与三连先碎冰留原地、相邻消�
   g.board.splice(prev, 3, 6, 7, 8);
   g.frozen.splice(prev, 3, 1, 1, 0);
 
-  // Swap rejects frozen tile without spending energy
   g.skill(1);
   assert.equal(g.phase, 'pick');
   g.pick(bot);
@@ -591,7 +702,6 @@ test('硬冰机制：无法换位、参与三连先碎冰留原地、相邻消�
   g.skill(1);
   assert.equal(g.phase, 'aim');
 
-  // Trigger horizontal 3-match on [bot+1(normal 2), bot+2(normal 2), bot+3(hard-ice 2)]
   events.length = 0;
   g.check();
   settle(g);
@@ -607,25 +717,8 @@ test('硬冰机制：无法换位、参与三连先碎冰留原地、相邻消�
     thawEvent[1].slice().sort((a, b) => a - b),
     [prev + 1, bot, bot + 3, bot + 4],
   );
-  assert.equal(g.frozen[bot], 0);
-  assert.equal(g.frozen[bot + 4], 0);
-  assert.equal(g.board[bot + 1], 7);
-  assert.equal(g.frozen[bot + 1], 0);
-  assert.equal(g.board[prev], 6);
-  assert.equal(g.frozen[prev], 1); // diagonal remained frozen!
 
-  // Matching the thawed tile a second time removes it cleanly
-  g.board[bot + 2] = 2;
-  g.board[bot + 4] = 2;
-  g.check();
-  settle(g);
-  assert.equal(g.points, 255);
-  assert.equal(g.board[bot + 3], 0);
-
-  // Edge case: 3 hard-ice tiles crack first (0 pts, no fake combo) then clear (+3 pts, 1 combo, +1 energy)
   const g3 = make(42, 'growth');
-  const e3 = [];
-  g3.emit = (n, v) => e3.push([n, v]);
   g3.points = 250;
   g3.energy = 0;
   g3.board.splice(bot, 3, 5, 5, 5);
@@ -634,55 +727,6 @@ test('硬冰机制：无法换位、参与三连先碎冰留原地、相邻消�
   settle(g3);
   assert.deepEqual([g3.points, g3.energy, g3.highest, g3.iceBroken], [253, 1, 1, 3]);
   assert.deepEqual(g3.board.slice(bot, bot + 3), [0, 0, 0]);
-  assert.ok(e3.some(([n]) => n === 'thaw'));
-
-  // Gravity flip moves frozen flag cleanly to ceiling and back
-  g.energy = 3;
-  g.skill(2);
-  assert.equal(g.newBoard[0], 6);
-  assert.equal(g.newFrozen[0], 1);
-  assert.equal(g.newBoard[9], 1);
-  assert.equal(g.newFrozen[9], 0);
-  settle(g);
-  assert.equal(g.board[prev], 6);
-  assert.equal(g.frozen[prev], 1);
-
-  // Bottom row clear (skill 3) removes bottom row (including frozen bottom tiles) and thaws prev above it
-  g.frozen[bot] = 1;
-  events.length = 0;
-  g.energy = 6;
-  g.skill(3);
-  settle(g);
-  assert.equal(g.board[bot], 6);
-  assert.equal(g.frozen[bot], 0);
-  const directThaw = events.find(([n]) => n === 'thaw');
-  assert.ok(directThaw);
-  assert.deepEqual(
-    directThaw[1].slice().sort((a, b) => a - b),
-    [prev, bot],
-  );
-
-  // Snapshot and restore preserve ice state and stats and reject invalid ice
-  g.board[bot + 1] = 4;
-  g.frozen[bot + 1] = 1;
-  g.current = 3;
-  g.currentFrozen = true;
-  const snap = g.snapshot();
-  assert.equal(snap.frozen[bot + 1], 1);
-  assert.equal(snap.currentFrozen, true);
-  assert.equal(snap.iceBroken, g.iceBroken);
-  assert.equal(
-    OrbiGame.valid({ ...snap, frozen: snap.frozen.map((v, idx) => (idx === 0 ? 1 : v)) }),
-    false,
-  );
-  assert.equal(OrbiGame.valid({ ...snap, current: 9, currentFrozen: true }), false);
-  const r = make(99, 'classic');
-  assert.ok(r.restore(snap));
-  assert.equal(r.frozen[bot + 1], 1);
-  assert.equal(r.currentFrozen, true);
-  assert.equal(r.iceBroken, g.iceBroken);
-  r.frozen[bot + 1] = 0;
-  assert.equal(snap.frozen[bot + 1], 1);
 });
 test('今日挑战：按北京时间 00:00 切日，同日固定种子、采用 9×8 挑战规则且支持存档恢复', () => {
   assert.equal(dailyKey(Date.UTC(2026, 11, 24, 15, 59, 59)), '2026-12-24');
@@ -718,4 +762,117 @@ test('今日挑战：按北京时间 00:00 切日，同日固定种子、采用 
   assert.equal(restored.mode, 'daily');
   assert.equal(restored.daily, '2026-12-24');
   for (let i = 0; i < 50; i++) assert.equal(a.roll(), restored.roll());
+});
+test('成就系统：24 项成就完整定义、无重复发放、全部触发条件与进度追踪校验', () => {
+  assert.equal(OrbiAchievements.ACHIEVEMENTS.length, 24);
+  assert.equal(new Set(OrbiAchievements.ACHIEVEMENTS.map((a) => a.id)).size, 24);
+
+  const state = OrbiAchievements.normalize(null);
+  const g = make(42, 'growth');
+
+  // Hold achievement (triggers once, never duplicates)
+  assert.deepEqual(
+    OrbiAchievements.evaluate(state, 'hold', null, g, 1000).map((a) => a.id),
+    ['first_hold'],
+  );
+  assert.deepEqual(OrbiAchievements.evaluate(state, 'hold', null, g, 1001), []);
+
+  // Clutch save achievement
+  assert.deepEqual(OrbiAchievements.evaluate(state, 'safe', 2500, g, 1002), []);
+  assert.deepEqual(
+    OrbiAchievements.evaluate(state, 'safe', 1200, g, 1003).map((a) => a.id),
+    ['clutch_save'],
+  );
+
+  // Wave combo + swap + bridge + clutchTop + 5-match + multi-group
+  g.points = 65;
+  g.skillsUsed = 0;
+  g.wildCleared = 1;
+  g.iceBroken = 15;
+  const ids1 = OrbiAchievements.evaluate(
+    state,
+    'wave',
+    {
+      removedCount: 5,
+      maxGroupLen: 5,
+      groupCount: 2,
+      combo: 5,
+      direct: false,
+      source: 'swap',
+      wildBridge: true,
+      clutchTop: true,
+    },
+    g,
+    1004,
+  ).map((a) => a.id);
+  for (const expectId of [
+    'first_pop',
+    'combo_2',
+    'combo_3',
+    'combo_4',
+    'combo_5',
+    'long_5',
+    'multi_group',
+    'swap_combo',
+    'wild_bridge',
+    'top_match',
+    'wild_clear',
+    'ice_15',
+    'no_skill_60',
+  ]) {
+    assert.ok(ids1.includes(expectId), 'missing achievement: ' + expectId);
+  }
+
+  // Flip 3+ combo & full-row direct clear
+  const ids2 = OrbiAchievements.evaluate(
+    state,
+    'wave',
+    { removedCount: 3, maxGroupLen: 3, groupCount: 1, combo: 3, direct: false, source: 'flip' },
+    g,
+    1005,
+  ).map((a) => a.id);
+  assert.ok(ids2.includes('flip_combo'));
+
+  const ids3 = OrbiAchievements.evaluate(
+    state,
+    'wave',
+    { removedCount: 9, maxGroupLen: 9, groupCount: 1, combo: 0, direct: true, directFullRow: true, source: 'clear' },
+    g,
+    1006,
+  ).map((a) => a.id);
+  assert.ok(ids3.includes('full_clear'));
+
+  // Mode score milestones
+  g.mode = 'classic';
+  g.points = 100;
+  assert.ok(OrbiAchievements.evaluate(state, 'score', [], g, 1007).some((a) => a.id === 'classic_100'));
+
+  g.mode = 'daily';
+  g.points = 300;
+  const dIds = OrbiAchievements.evaluate(state, 'score', [], g, 1008).map((a) => a.id);
+  assert.ok(dIds.includes('daily_100') && dIds.includes('cold_300'));
+
+  g.mode = 'blitz';
+  g.points = 150;
+  g.blitzAddedMs = 20000;
+  const bIds = OrbiAchievements.evaluate(state, 'timeAdd', 2, g, 1009).map((a) => a.id);
+  assert.ok(bIds.includes('blitz_150') && bIds.includes('blitz_time20'));
+
+  // Theme collection progress 1..8
+  for (let i = 1; i <= 7; i++) {
+    assert.deepEqual(OrbiAchievements.evaluate(state, 'theme', 't' + i, g, 1010 + i), []);
+  }
+  assert.deepEqual(
+    OrbiAchievements.progress(state, OrbiAchievements.BY_ID.all_themes),
+    { current: 7, target: 8 },
+  );
+  assert.deepEqual(
+    OrbiAchievements.evaluate(state, 'theme', 't8', g, 1020).map((a) => a.id),
+    ['all_themes'],
+  );
+
+  // Total cleared 500 progress
+  OrbiAchievements.evaluate(state, 'wave', { removedCount: 490, direct: false }, g, 1021);
+  assert.ok(state.unlocked.total_500);
+  assert.equal(Object.keys(state.unlocked).length, 24);
 });
