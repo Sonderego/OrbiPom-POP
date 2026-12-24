@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { OrbiGame, matchRows, runs, compact, rules } = require('../src/game.js');
+const { OrbiGame, matchRows, runs, compact, rules, dailyKey, dailySeed } = require('../src/game.js');
 const empty = () => Array(56).fill(0);
 const make = (seed = 42, mode = 'growth') => {
   const g = new OrbiGame();
@@ -364,4 +364,39 @@ test('金色百搭横向匹配：单色、纯金、共享桥接不重复计分�
       [51, 52, 53],
     ]);
   }
+});
+test('今日挑战：按北京时间 00:00 切日，同日固定种子、采用挑战模式规则且支持存档恢复', () => {
+  // 2026-12-24 23:59:59+08 vs 2026-12-25 00:00:00+08
+  assert.equal(dailyKey(Date.UTC(2026, 11, 24, 15, 59, 59)), '2026-12-24');
+  assert.equal(dailyKey(Date.UTC(2026, 11, 24, 16, 0, 0)), '2026-12-25');
+  assert.equal(dailySeed('2026-12-24'), dailySeed('2026-12-24'));
+  assert.notEqual(dailySeed('2026-12-24'), dailySeed('2026-12-25'));
+
+  for (const score of [0, 50, 100, 150, 200]) {
+    assert.deepEqual(rules('daily', score), rules('growth', score));
+  }
+
+  const a = new OrbiGame();
+  const b = new OrbiGame();
+  a.reset('aim', 'daily', undefined, '2026-12-24');
+  b.reset('aim', 'daily', undefined, '2026-12-24');
+  assert.equal(a.daily, '2026-12-24');
+  assert.equal(a.seed, b.seed);
+  for (let i = 0; i < 12; i++) {
+    drop(a, i % 8);
+    drop(b, i % 8);
+    assert.deepEqual(a.snapshot(), b.snapshot());
+  }
+
+  const snap = a.snapshot();
+  assert.equal(snap.mode, 'daily');
+  assert.equal(snap.daily, '2026-12-24');
+  assert.equal(OrbiGame.valid({ ...snap, daily: undefined }), false);
+  assert.equal(OrbiGame.valid({ ...snap, daily: 'bad-date' }), false);
+
+  const restored = new OrbiGame();
+  assert.ok(restored.restore(snap));
+  assert.equal(restored.mode, 'daily');
+  assert.equal(restored.daily, '2026-12-24');
+  for (let i = 0; i < 50; i++) assert.equal(a.roll(), restored.roll());
 });

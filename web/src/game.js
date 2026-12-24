@@ -7,9 +7,27 @@ const COLS = 8,
   WILD_CUTOFF = 343597384, // ~8% of 2^32 (exact 8.0000000%)
   NORMAL_STEP = 493921239; // (2^32 - WILD_CUTOFF) / 8 = exact uniform 11.5% each
 const milestones = [50, 100, 150, 200];
-const validMode = (m) => m === 'growth' || m === 'classic';
+const validMode = (m) => m === 'growth' || m === 'classic' || m === 'daily';
+const dailyKeyPattern = /^\d{4}-\d{2}-\d{2}$/;
 const uint = (n) => Number.isSafeInteger(n) && n >= 0;
 const newSeed = () => Math.floor(Math.random() * 4294967296);
+function dailyKey(now = Date.now()) {
+  // Roll over at UTC+8 00:00 so friends share the exact same daily board.
+  const d = new Date(now + 8 * 3600000);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+function dailySeed(key = dailyKey()) {
+  let h = 2166136261;
+  const str = 'orbipom-daily:' + key;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
 function rules(mode, score) {
   const level = mode === 'classic' ? 0 : milestones.filter((n) => score >= n).length;
   return {
@@ -78,7 +96,7 @@ function compact(board, up) {
   return { result, moves };
 }
 class OrbiGame {
-  constructor(emit = () => {}, seed = newSeed(), mode = 'growth') {
+  constructor(emit = () => {}, seed, mode = 'growth') {
     this.emit = emit;
     this.reset('menu', mode, seed);
   }
@@ -96,9 +114,12 @@ class OrbiGame {
     if (types === 5) return Math.min(5, 1 + Math.floor((this.seed >>> 24) / 51));
     return 1 + Math.floor((this.seed * types) / 4294967296);
   }
-  reset(phase = 'aim', mode = this.mode, seed = newSeed()) {
+  reset(phase = 'aim', mode = this.mode, seed, daily) {
     this.mode = validMode(mode) ? mode : 'growth';
-    this.seed = seed >>> 0;
+    this.daily = this.mode === 'daily' ? (dailyKeyPattern.test(daily) ? daily : dailyKey()) : '';
+    const resolvedSeed =
+      seed === undefined ? (this.mode === 'daily' ? dailySeed(this.daily) : newSeed()) : seed;
+    this.seed = resolvedSeed >>> 0;
     this.points = 0;
     this.groups = [];
     Object.assign(this, {
@@ -126,10 +147,11 @@ class OrbiGame {
   // Only boards at rest may be saved. During pick no piece has moved yet.
   snapshot() {
     if (!['aim', 'pick'].includes(this.phase)) return null;
-    const { mode, board, points, energy, current, next, drops, highest, seed, col } = this;
+    const { mode, daily, board, points, energy, current, next, drops, highest, seed, col } = this;
     return {
       version: 1,
       mode,
+      ...(daily ? { daily } : {}),
       board: board.slice(),
       points,
       energy,
@@ -146,6 +168,9 @@ class OrbiGame {
       !s ||
       s.version !== 1 ||
       !validMode(s.mode) ||
+      (s.mode === 'daily'
+        ? typeof s.daily !== 'string' || !dailyKeyPattern.test(s.daily)
+        : s.daily !== undefined) ||
       ![s.points, s.energy, s.drops, s.highest, s.seed, s.col].every(uint) ||
       s.seed > 4294967295 ||
       s.col >= COLS ||
@@ -161,9 +186,10 @@ class OrbiGame {
   }
   restore(s) {
     if (!OrbiGame.valid(s)) return false;
-    const { mode, board, points, energy, current, next, drops, highest, seed, col } = s;
+    const { mode, daily, board, points, energy, current, next, drops, highest, seed, col } = s;
     Object.assign(this, {
       mode,
+      daily: mode === 'daily' ? daily : '',
       board: board.slice(),
       points,
       energy,
@@ -357,6 +383,6 @@ class OrbiGame {
     }
   }
 }
-const OrbiRules = { OrbiGame, matchRows, runs, compact, rules, milestones, WILD };
+const OrbiRules = { OrbiGame, matchRows, runs, compact, rules, milestones, WILD, dailyKey, dailySeed };
 if (typeof module !== 'undefined' && module.exports) module.exports = OrbiRules;
 if (typeof window !== 'undefined') Object.assign(window, OrbiRules);
