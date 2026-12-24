@@ -1,10 +1,10 @@
 # OrbiPom！POP！
 
-中国科学技术大学数字电路实验 Lab8 游戏设计项目。玩家在 8 列 × 7 行的棋盘上投放山团团，用横向消除积攒能量，再用换位、重力反转和清底行创造连击。游戏使用 Verilog 实现，运行于 Nexys A7-100T，支持 VGA 显示、USB 键盘和外接音箱。
+中国科学技术大学数字电路实验 Lab8 游戏设计项目。玩家在 8 列 × 7 行的棋盘上投放山团团，用横向消除积攒能量，再用换位、重力反转和清底行创造连击。FPGA 版使用 Verilog 实现，运行于 Nexys A7-100T，支持 VGA 显示、USB 键盘和外接音箱；仓库内同时提供纯静态网页版，可直接通过浏览器游玩。
 
 ![OrbiPom！POP！游戏画面](gameplay.png)
 
-[观看带音效的三连击演示](OrbiPom_POP_demo.mp4) · [查看上板指南](上板指南.md) · [下载 FPGA 位流](https://github.com/Sonderego/OrbiPom-POP/releases/latest)
+[在线试玩（Web 版）](https://sonderego.github.io/OrbiPom-POP/) · [Web 版说明](web/README.md) · [观看带音效的三连击演示](OrbiPom_POP_demo.mp4) · [查看上板指南](上板指南.md) · [下载 FPGA 位流](https://github.com/Sonderego/OrbiPom-POP/releases/latest)
 
 ## 游戏规则
 
@@ -33,6 +33,14 @@
 
 完整步骤与外设排查见 [上板指南](上板指南.md)。
 
+## 网页版（GitHub Pages）
+
+[web/](web/README.md) 目录是完整还原 FPGA 规则的纯静态前端实现（零后端依赖，支持桌面键盘/鼠标与移动端触控、Web Audio 音效及离线 PWA）：
+
+- **在线游玩**：开启仓库的 GitHub Pages（**Settings → Pages → Source: GitHub Actions**）后，可通过 [https://sonderego.github.io/OrbiPom-POP/](https://sonderego.github.io/OrbiPom-POP/) 访问。
+- **本地预览**：在 `web/` 目录下启动任意静态服务器（例如 `python -m http.server 8000`），然后打开 `http://localhost:8000`。
+- **规则测试**：运行 `node --test web/tests/game.test.js`。
+
 ## 核心文件
 
 | 文件 | 用途 |
@@ -43,3 +51,5 @@
 | [stack_sound.v](stack_sound.v) | 开局、投放、消除和技能等事件的音效 |
 | [nexys_stack.xdc](nexys_stack.xdc) | Nexys A7-100T 引脚和时钟约束 |
 | [sim/skill_tb.v](sim/skill_tb.v) | 检查横向消除、纵向保留、技能、连击和越界 |
+| [web/](web/README.md) | 纯静态网页版实现、资源与单元测试 |
+| [.github/workflows/pages.yml](.github/workflows/pages.yml) | GitHub Pages 自动部署与 Web 单测工作流 |

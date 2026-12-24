@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#33217e" />
+    <title>消除！山团团！ · OrbiPom! POP!</title>
+    <meta
+      name="description"
+      content="经典五种，成长九种。投放、换位、翻转重力，在星空下打出漂亮的连击！"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta property="og:title" content="消除！山团团！ · OrbiPom! POP!" />
+    <meta property="og:description" content="横向三连，翻转重力。你能解锁金色山团团吗？" />
+    <meta property="og:image" content="./assets/cover.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="消除！山团团！" />
+    <meta name="twitter:description" content="星空下的横向三消，挑战你的最高连击。" />
+    <meta name="twitter:image" content="./assets/cover.jpg" />
+    <link rel="manifest" href="./manifest.json" />
+    <link rel="apple-touch-icon" href="./assets/icon-192.png" />
+    <link rel="icon" type="image/webp" href="./assets/p1.webp" />
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <svg aria-hidden="true" width="0" height="0" style="position: absolute">
+      <defs>
+        <symbol id="cup" viewBox="0 0 24 24">
+          <path
+            d="M7 5H2c0 5 2 8 7 8m8-8h5q0 8-7 8M12 15v5M7 21h10"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <path fill="currentColor" d="M5 2h14v5c0 5-3 10-7 10S5 12 5 7z" />
+          <path d="M8 5v3" stroke="white" stroke-width="1.7" stroke-linecap="round" />
+        </symbol>
+        <symbol id="play" viewBox="0 0 24 24">
+          <path d="M5 4Q5 1 8 2.6L21 10Q24 12 21 14L8 21.4Q5 23 5 20Z" fill="currentColor" />
+        </symbol>
+        <symbol id="pause" viewBox="0 0 24 24">
+          <path d="M8 5v14M16 5v14" stroke="currentColor" stroke-width="5" stroke-linecap="round" />
+        </symbol>
+        <symbol id="sound" viewBox="0 0 24 24">
+          <path
+            d="M2 8h5l6-5v18l-6-5H2z"
+            fill="currentColor"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linejoin="round"
+          />
+          <path d="M16 8q3 4 0 8M19 4q6 8 0 16" class="stroke" />
+        </symbol>
+        <symbol id="mute" viewBox="0 0 24 24">
+          <path d="M2 8h5l6-5v18l-6-5H2z" fill="currentColor" />
+          <path d="m16 9 6 6m0-6-6 6" class="stroke" />
+        </symbol>
+        <symbol id="share" viewBox="0 0 24 24">
+          <path d="m18 5-12 7 12 7" class="stroke" />
+          <g fill="currentColor">
+            <circle cx="18" cy="5" r="4" />
+            <circle cx="5" cy="12" r="4" />
+            <circle cx="18" cy="19" r="4" />
+          </g>
+        </symbol>
+        <symbol id="help" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="10" class="stroke" />
+          <path d="M9 9c0-4 6-4 6 0 0 2.7-3 2.1-3 4.7M12 17.5v.1" class="stroke" />
+        </symbol>
+        <symbol id="cross" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6" class="stroke" /></symbol>
+        <symbol id="bolt" viewBox="0 0 24 24">
+          <path
+            d="M14 1 3 14h8L9 23l12-13h-8z"
+            fill="currentColor"
+            stroke="currentColor"
+            stroke-linejoin="round"
+            stroke-width="2"
+          />
+        </symbol>
+        <symbol id="swap" viewBox="0 0 24 24">
+          <path d="M3 7h17m-4-4 4 4-4 4M21 17H4m4-4-4 4 4 4" class="stroke" />
+        </symbol>
+        <symbol id="flip" viewBox="0 0 24 24">
+          <path
+            d="M3 11a9 9 0 0 1 16-5l1 2m-5-.2H20V3M21 13a9 9 0 0 1-16 5l-1-2m5 .2H4V21"
+            class="stroke"
+          />
+        </symbol>
+        <symbol id="row" viewBox="0 0 24 24">
+          <path d="M2 19h20M2 14h4V9H2zm8 0h4V9h-4zm8 0h4V9h-4z" class="stroke" />
+        </symbol>
+        <symbol id="star" viewBox="0 0 24 24">
+          <path d="M12 0Q14 10 24 12Q14 14 12 24Q10 14 0 12Q10 10 12 0" fill="currentColor" />
+        </symbol>
+      </defs>
+    </svg>
+    <main id="app">
+      <div id="sky" aria-hidden="true"></div>
+      <div id="stars" aria-hidden="true"></div>
+      <header>
+        <button id="history" class="best glass" aria-label="查看本机战绩" title="查看本机战绩">
+          <svg><use href="#cup" /></svg>
+          <span>最高分</span>
+          <b id="best">000</b>
+          <em>战绩</em>
+        </button>
+        <div class="tools">
+          <button id="audio" class="glass circle" title="关闭音效" aria-label="关闭音效">
+            <svg><use href="#sound" /></svg>
+          </button>
+          <button id="shareBtn" class="glass circle" title="分享游戏" aria-label="分享游戏">
+            <svg><use href="#share" /></svg>
+          </button>
+          <button id="pauseBtn" class="glass circle" title="暂停游戏" aria-label="暂停游戏" hidden>
+            <svg><use href="#pause" /></svg>
+          </button>
+        </div>
+      </header>
+      <section id="home" aria-label="主菜单">
+        <div class="welcome">
+          <h1><img src="./assets/title.webp" alt="消除！山团团！" fetchpriority="high" /></h1>
+          <div class="brand">
+            <svg><use href="#star" /></svg>
+            OrbiPom! POP!
+            <svg><use href="#star" /></svg>
+          </div>
+          <div id="gang" aria-hidden="true">
+            <div><img src="./assets/p3.webp" alt="" /></div>
+            <div><img src="./assets/p2.webp" alt="" /></div>
+            <div><img src="./assets/p1.webp" alt="" /></div>
+            <div><img src="./assets/p5.webp" alt="" /></div>
+            <div><img src="./assets/p4.webp" alt="" /></div>
+          </div>
+          <div class="modes" id="modes" role="group" aria-label="选择模式">
+            <button data-mode="growth" aria-pressed="true">成长模式</button>
+            <button data-mode="classic" aria-pressed="false">经典模式</button>
+          </div>
+          <div id="saved" class="soft" hidden></div>
+          <button class="go" id="start">
+            <svg><use href="#play" /></svg>
+            <span id="startText">开始游戏</span>
+          </button>
+          <div class="homeLinks">
+            <button id="fresh" class="soft" hidden>新对局</button>
+            <button id="guide" class="soft">
+              <svg><use href="#help" /></svg>
+              玩法说明
+            </button>
+          </div>
+        </div>
+      </section>
+      <section id="game" hidden aria-label="游戏">
+        <div class="arena">
+          <div id="milestone" hidden>
+            <img alt="" />
+            <span></span>
+          </div>
+          <div id="well">
+            <canvas
+              id="board"
+              aria-label="8 列 7 行棋盘，点击一列投放，或用左右方向键选列、空格投放"
+              role="application"
+            ></canvas>
+            <div id="combo" aria-live="polite"></div>
+          </div>
+          <aside>
+            <div class="preview">
+              <span>下一只</span>
+              <img id="next" alt="下一只山团团" />
+            </div>
+            <div class="score">
+              <span>得分</span>
+              <b id="score">000</b>
+            </div>
+            <div class="energy">
+              <span>
+                <svg><use href="#bolt" /></svg>
+                能量
+                <b id="power">0 / 7</b>
+              </span>
+              <div id="meter"></div>
+            </div>
+            <div class="skills">
+              <button class="skill" data-skill="1">
+                <kbd>1</kbd>
+                <svg><use href="#swap" /></svg>
+                <span>换位</span>
+                <small>
+                  <svg><use href="#bolt" /></svg>
+                  <span class="cost">3</span>
+                </small>
+              </button>
+              <button class="skill" data-skill="2">
+                <kbd>2</kbd>
+                <svg><use href="#flip" /></svg>
+                <span>重力反转</span>
+                <small>
+                  <svg><use href="#bolt" /></svg>
+                  <span class="cost">5</span>
+                </small>
+              </button>
+              <button class="skill" data-skill="3">
+                <kbd>3</kbd>
+                <svg><use href="#row" /></svg>
+                <span>清底行</span>
+                <small>
+                  <svg><use href="#bolt" /></svg>
+                  <span class="cost">7</span>
+                </small>
+              </button>
+            </div>
+          </aside>
+          <div id="hint" role="status"></div>
+        </div>
+      </section>
+      <div id="toast" role="status" hidden></div>
+      <dialog id="modal" aria-labelledby="heading">
+        <button id="close" class="circle" aria-label="关闭">
+          <svg><use href="#cross" /></svg>
+        </button>
+        <div class="content">
+          <h2 id="heading"></h2>
+          <div id="helpPanel" hidden>
+            <div class="example">
+              <img src="./assets/p2.webp" alt="" />
+              <img src="./assets/p2.webp" alt="" />
+              <img src="./assets/p2.webp" alt="" />
+            </div>
+            <p>
+              点击一列投放，或左右拖动后松手。横向连成
+              <b>3 只及以上</b>
+              相同山团团即可消除。竖排不消，向满列投放会结束本局。
+            </p>
+            <p>每消除一只得 1 分，每轮自然消除充 1 点能量。补位后再消除就能打出连击！</p>
+            <dl>
+              <dt>1　换位 · 3 点</dt>
+              <dd>依次选择两只交换，再按技能可取消。</dd>
+              <dt>2　重力反转 · 5 点</dt>
+              <dd>全盘上浮，在顶部消除后落回再检查。</dd>
+              <dt>3　清底行 · 7 点</dt>
+              <dd>移除底行，直接清行只计分、不充能。</dd>
+            </dl>
+            <p>
+              <b>经典模式</b>
+              固定五种山团团，能量上限 7。
+              <br />
+              <b>成长模式</b>
+              每到一个分数门槛，新增一只。
+            </p>
+            <div class="milestones">
+              <span>
+                <img src="./assets/p6.webp" alt="" />
+                50 分
+              </span>
+              <span>
+                <img src="./assets/p7.webp" alt="" />
+                100 分
+              </span>
+              <span>
+                <img src="./assets/p8.webp" alt="" />
+                150 分
+              </span>
+              <span>
+                <img src="./assets/p9.webp" alt="" />
+                200 分
+              </span>
+            </div>
+            <p>
+              100 分起能量上限为 10。150 分起三个技能各少花 1 点。200
+              分解锁金色山团团，同类横向三连即可消除。
+            </p>
+            <p class="keys">
+              A / D 或方向键选列，空格投放或确认，数字 1–3 发动技能。换位时用方向键或 WASD 选格，Esc
+              或右键取消。P 或 Esc 暂停。暂停、结算时按 R 重开。
+            </p>
+            <p class="origin">源自 Nexys A7-100T FPGA 课程作品（Verilog RTL）</p>
+            <button class="go" id="done">知道了</button>
+          </div>
+          <div id="pausePanel" hidden>
+            <img class="pet" src="./assets/p1.webp" alt="" />
+            <button class="go" id="resume">继续游戏</button>
+            <button id="pauseHelp" class="minor">玩法说明</button>
+            <button id="restart" class="minor">重新开始</button>
+            <button id="quit" class="minor">保存并返回主菜单</button>
+          </div>
+          <div id="overPanel" hidden>
+            <p id="resultText"></p>
+            <b id="final"></b>
+            <p id="recordLine"></p>
+            <p id="dropLine"></p>
+            <button class="go" id="again">再来一局</button>
+            <div class="actions">
+              <button id="card" class="minor">保存战绩图</button>
+              <button id="showScore" class="minor">分享成绩</button>
+            </div>
+            <p id="cardStatus" role="status" hidden></p>
+            <button id="back" class="minor">返回主菜单</button>
+          </div>
+          <div id="historyPanel" hidden>
+            <p id="historyInfo"></p>
+            <div id="records"></div>
+            <button id="historyDone" class="minor">返回</button>
+          </div>
+          <div id="freshPanel" hidden>
+            <p>开始新对局会替换上次的进度。</p>
+            <button class="minor" id="newGrowth">开始成长模式</button>
+            <button class="minor" id="newClassic">开始经典模式</button>
+            <button class="minor" id="cancelNew">保留存档</button>
+          </div>
+          <div id="sharePanel" hidden>
+            <p id="shareLine"></p>
+            <img id="qr" alt="扫码打开消除！山团团！" />
+            <input id="url" aria-label="游戏链接" readonly />
+            <button id="copy" class="go">复制链接</button>
+            <a class="minor" id="saveQR" download="OrbiPom-QR.png">保存二维码</a>
+            <button class="minor" id="native" hidden>系统分享</button>
+          </div>
+        </div>
+      </dialog>
+    </main>
+    <script src="./vendor/qrcode.min.js"></script>
+    <script src="./src/game.js"></script>
+    <script src="./src/audio.js"></script>
+    <script src="./src/app.js"></script>
+  </body>
+</html>

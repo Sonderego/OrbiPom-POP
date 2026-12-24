@@ -1,0 +1,26 @@
+{
+  "name": "消除！山团团！ · OrbiPom! POP!",
+  "short_name": "消除！山团团！",
+  "lang": "zh-CN",
+  "description": "在星空中完成横向三连，翻转重力，解锁九种山团团。",
+  "id": "./",
+  "scope": "./",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#33217e",
+  "theme_color": "#33217e",
+  "icons": [
+    {
+      "src": "./assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

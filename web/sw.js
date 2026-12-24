@@ -1,0 +1,59 @@
+'use strict';
+// Cache only this game's resources, even on a shared github.io origin.
+const prefix = 'orbipom:' + self.registration.scope + ':';
+const cacheName = prefix + '1';
+const files = [
+  './index.html',
+  './style.css',
+  './manifest.json',
+  './src/game.js',
+  './src/app.js',
+  './src/audio.js',
+  './vendor/qrcode.min.js',
+  './assets/icon-192.png',
+  './assets/icon-512.png',
+  './assets/sky.webp',
+  './assets/title.webp',
+  ...Array.from({ length: 9 }, (_, n) => './assets/p' + (n + 1) + '.webp'),
+];
+const full = (path) => new URL(path, self.registration.scope).href;
+const known = new Set(files.map(full));
+self.addEventListener('install', (event) => {
+  event.waitUntil(caches.open(cacheName).then((cache) => cache.addAll(files)));
+});
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    (async () => {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys.filter((k) => k.startsWith(prefix) && k !== cacheName).map((k) => caches.delete(k)),
+      );
+      await self.clients.claim();
+    })(),
+  );
+});
+self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') return;
+  const req = new URL(event.request.url);
+  req.search = '';
+  req.hash = '';
+  const key = req.href === full('./') ? full('./index.html') : req.href;
+  if (!known.has(key)) return;
+  event.respondWith(
+    (async () => {
+      const cache = await caches.open(cacheName);
+      try {
+        const response = await fetch(event.request);
+        if (response.ok) {
+          try {
+            await cache.put(key, response.clone());
+          } catch {}
+          return response;
+        }
+        return (await cache.match(key)) || response;
+      } catch {
+        return (await cache.match(key)) || Response.error();
+      }
+    })(),
+  );
+});
