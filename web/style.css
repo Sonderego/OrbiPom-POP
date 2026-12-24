@@ -103,8 +103,27 @@ img {
   isolation: isolate;
 }
 #sky {
-  background: #5542a7 url(./assets/sky.webp) no-repeat center/cover;
+  background: #7c1f24 url(./assets/bg-christmas.webp) no-repeat center/cover;
   z-index: -3;
+}
+body[data-bg='christmas'] #sky {
+  background-color: #7c1f24;
+  background-image: url(./assets/bg-christmas.webp);
+}
+body[data-bg='beach'] #sky {
+  background-color: #3693d9;
+  background-image: url(./assets/bg-beach.webp);
+}
+body[data-bg='clouds'] #sky {
+  background-color: #3c337d;
+  background-image: url(./assets/bg-clouds.webp);
+}
+body[data-bg='sky'] #sky {
+  background-color: #5542a7;
+  background-image: url(./assets/sky.webp);
+}
+body[data-bg='beach'] #stars {
+  opacity: 0;
 }
 #stars {
   pointer-events: none;
@@ -732,7 +751,7 @@ dialog .go {
 @media (max-aspect-ratio: 1/1) {
   #sky {
     background-size: auto 100%;
-    background-position: 47% 50%;
+    background-position: 50% 50%;
   }
   header {
     left: 14px;
@@ -1042,8 +1061,9 @@ dialog .go {
 }
 .modes button {
   border-radius: 32px;
-  padding: 0.38em 1.12em;
+  padding: 0.38em 0.92em;
   color: #e1d7ff;
+  white-space: nowrap;
 }
 .modes [aria-pressed='true'] {
   background: linear-gradient(#b9fff2, #69e9d1);
@@ -1188,7 +1208,7 @@ dialog .go {
     margin-bottom: 24px;
   }
   .modes button {
-    padding: 0.51em 1.15em;
+    padding: 0.46em 0.82em;
   }
   #score {
     font-size: 22px;
@@ -1241,6 +1261,12 @@ dialog .go {
   .skill {
     gap: 3px;
   }
+  .modes {
+    font-size: 14px;
+  }
+  .modes button {
+    padding: 0.42em 0.72em;
+  }
 }
 @media (max-height: 680px) and (orientation: portrait) {
   #gang {
@@ -1272,7 +1298,7 @@ dialog .go {
     padding: 2px;
   }
   .modes button {
-    padding: 0.28em 1em;
+    padding: 0.28em 0.78em;
   }
   #saved {
     padding: 5px 12px;

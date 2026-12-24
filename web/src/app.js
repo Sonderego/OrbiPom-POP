@@ -17,8 +17,15 @@ const pets = [
     return img;
   }),
 ];
-const modeName = (m) => (m === 'classic' ? '经典模式' : '挑战模式');
+const modeName = (m, daily = '') =>
+  m === 'classic' ? '经典模式' : m === 'daily' ? (daily ? '今日挑战 ' + daily.slice(5) : '今日挑战') : '挑战模式';
 const petNames = ['', '祀', '洛茜', '莱万汀', '汤汤', '伊冯', '诀', '庄方宜', '提弗洛斯', '管理员'];
+const backgrounds = [
+  { id: 'christmas', name: '圣诞', src: './assets/bg-christmas.webp' },
+  { id: 'beach', name: '海滩', src: './assets/bg-beach.webp' },
+  { id: 'clouds', name: '云海', src: './assets/bg-clouds.webp' },
+  { id: 'sky', name: '星空', src: './assets/sky.webp' },
+];
 const read = (k, d) => {
   try {
     return localStorage.getItem('orbipom.' + k) ?? d;
@@ -44,7 +51,13 @@ function readJSON(key) {
 }
 let best = Math.max(0, Number(read('best', 0)) || 0),
   initial = best;
-let selected = read('mode', 'growth') === 'classic' ? 'classic' : 'growth';
+const savedMode = read('mode', 'growth');
+let selected = ['classic', 'daily', 'growth'].includes(savedMode) ? savedMode : 'growth';
+const savedBg = read('bg', 'christmas');
+let bgIndex = Math.max(
+  0,
+  backgrounds.findIndex((b) => b.id === savedBg),
+);
 let quiet = read('mute', '0') === '1',
   checkpoint = readJSON('checkpoint');
 if (!OrbiGame.valid(checkpoint)) checkpoint = null;
@@ -57,7 +70,7 @@ records = records
       [r.points, r.highest, r.drops, r.date].every(Number.isSafeInteger) &&
       r.date > 0 &&
       r.date < 8640000000000000 &&
-      ['classic', 'growth'].includes(r.mode),
+      ['classic', 'growth', 'daily'].includes(r.mode),
   )
   .slice(0, 10);
 let finalRecord,
@@ -83,8 +96,8 @@ function forget() {
 }
 function finish() {
   forget();
-  const { points, highest, drops, mode } = g;
-  finalRecord = { points, highest, drops, mode, date: Date.now() };
+  const { points, highest, drops, mode, daily } = g;
+  finalRecord = { points, highest, drops, mode, ...(daily ? { daily } : {}), date: Date.now() };
   records.unshift(finalRecord);
   records.sort((a, b) => b.points - a.points || b.highest - a.highest || b.date - a.date);
   records = records.slice(0, 10);
@@ -103,7 +116,10 @@ function showRecords() {
       info = document.createElement('div'),
       pts = document.createElement('strong');
     rank.textContent = String(i + 1).padStart(2, '0');
-    info.textContent = modeName(r.mode) + ' · ' + day(r.date);
+    info.textContent =
+      r.mode === 'daily' && r.daily
+        ? '今日挑战 · ' + r.daily
+        : modeName(r.mode, r.daily) + ' · ' + day(r.date);
     const detail = document.createElement('small');
     detail.textContent = '最高 ' + r.highest + ' 连击　投放 ' + r.drops + ' 次';
     info.append(detail);
@@ -115,9 +131,18 @@ function showRecords() {
 function menuState() {
   $('saved').hidden = $('fresh').hidden = !checkpoint;
   $('modes').hidden = !!checkpoint;
-  $('startText').textContent = checkpoint ? '继续游戏' : '开始游戏';
+  $('startText').textContent = checkpoint
+    ? '继续游戏'
+    : selected === 'daily'
+      ? '开始今日挑战'
+      : '开始游戏';
   $('saved').textContent = checkpoint
-    ? modeName(checkpoint.mode) + '　' + checkpoint.points + ' 分 · 投放 ' + checkpoint.drops + ' 次'
+    ? modeName(checkpoint.mode, checkpoint.daily) +
+      '　' +
+      checkpoint.points +
+      ' 分 · 投放 ' +
+      checkpoint.drops +
+      ' 次'
     : '';
   document
     .querySelectorAll('[data-mode]')
@@ -165,6 +190,14 @@ function soundButton() {
     .querySelector('use')
     .setAttribute('href', quiet ? '#mute' : '#sound');
   OrbiAudio.mute(quiet);
+}
+function applyBg(notify = false) {
+  const current = backgrounds[bgIndex];
+  document.body.dataset.bg = current.id;
+  const label = '切换背景（当前：' + current.name + '）';
+  $('bgBtn').setAttribute('aria-label', label);
+  $('bgBtn').title = label;
+  if (notify) toast('背景：' + current.name, 0, 1050);
 }
 function toast(msg, pet = 0, ms = 1350) {
   clearTimeout(toastTimer);
@@ -328,14 +361,16 @@ function showDialog(which) {
     $(id + 'Panel').hidden = which !== id;
   if (which === 'over') {
     $('resultText').textContent = 'OVERFLOW · 山团团溢出棋盘啦！';
-    $('dropLine').textContent = modeName(g.mode) + ' · 共投放 ' + g.drops + ' 次';
+    $('dropLine').textContent = modeName(g.mode, g.daily) + ' · 共投放 ' + g.drops + ' 次';
     $('cardStatus').hidden = true;
     $('final').textContent = digits(g.points);
     $('recordLine').textContent = '最高分 ' + digits(best) + '　·　最高连击 ' + g.highest + ' 轮';
   } else if (which === 'share') {
     $('shareLine').textContent =
       g.phase === 'over'
-        ? '我得了 ' + g.points + ' 分，扫码来挑战！'
+        ? g.mode === 'daily'
+          ? '我在 ' + g.daily + ' 今日挑战得了 ' + g.points + ' 分，同盘来战！'
+          : '我得了 ' + g.points + ' 分，扫码来挑战！'
         : '扫码即可开玩，或把链接发给朋友。';
     $('url').value = url;
     $('native').hidden = !navigator.share;
@@ -407,9 +442,18 @@ function act(n) {
   g.skill(n);
 }
 function shareText() {
-  return g.phase === 'over'
-    ? '我在《消除！山团团！》拿到了 ' + g.points + ' 分，你能超过我吗？'
-    : '来玩《消除！山团团！》吧！';
+  if (g.phase === 'over') {
+    if (g.mode === 'daily')
+      return (
+        '我在《消除！山团团！》今日挑战（' +
+        g.daily +
+        '）拿到了 ' +
+        g.points +
+        ' 分，同一套发牌顺序，你能超过我吗？'
+      );
+    return '我在《消除！山团团！》拿到了 ' + g.points + ' 分，你能超过我吗？';
+  }
+  return '来玩《消除！山团团！》吧！';
 }
 $('start').onclick = launch;
 $('again').onclick = $('restart').onclick = () => start(g.mode);
@@ -417,8 +461,16 @@ $('history').onclick = () => showDialog('history');
 $('historyDone').onclick = $('cancelNew').onclick = closeDialog;
 $('fresh').onclick = () => showDialog('fresh');
 $('newGrowth').onclick = () => start('growth');
+$('newDaily').onclick = () => start('daily');
 $('newClassic').onclick = () => start('classic');
 $('card').onclick = exportCard;
+$('bgBtn').onclick = () => {
+  bgIndex = (bgIndex + 1) % backgrounds.length;
+  save('bg', backgrounds[bgIndex].id);
+  applyBg(true);
+  awaken();
+  sound('tap');
+};
 document.querySelectorAll('[data-mode]').forEach(
   (b) =>
     (b.onclick = () => {
@@ -899,6 +951,7 @@ function frame(now) {
   loop();
 }
 soundButton();
+applyBg(false);
 sync();
 if (hosted) {
   const canvas = document.createElement('canvas');
@@ -927,7 +980,8 @@ async function makeCard(record) {
   c.height = 1350;
   const p = c.getContext('2d');
   const sky = new Image();
-  sky.src = './assets/sky.webp';
+  const bg = backgrounds[bgIndex];
+  sky.src = bg.src;
   const logo = document.querySelector('h1 img');
   await Promise.all([sky, logo, ...pets.slice(1, 6)].map((i) => i.decode()));
   const fit = (img, x, y, w, h) => {
@@ -956,7 +1010,7 @@ async function makeCard(record) {
     }
   };
   const w = (sky.naturalWidth * 1350) / sky.naturalHeight;
-  p.drawImage(sky, (1080 - w) * 0.3, 0, w, 1350);
+  p.drawImage(sky, (1080 - w) * (bg.id === 'sky' ? 0.3 : 0.5), 0, w, 1350);
   p.fillStyle = '#1f11462b';
   p.fillRect(0, 0, 1080, 1350);
   plate(65, 330, 950, 934, 64, '#23144ef5', '#d9c0ff');
@@ -964,7 +1018,7 @@ async function makeCard(record) {
   const mint = '#95ffe1',
     cream = '#fff9ee',
     gold = '#ffe47a';
-  label('OrbiPom! POP!   /   ' + modeName(record.mode), 540, 407, 39, mint);
+  label('OrbiPom! POP!   /   ' + modeName(record.mode, record.daily), 540, 407, 39, mint);
   label('最 终 得 分', 540, 498, 36, cream);
   p.shadowColor = '#b64468';
   p.shadowOffsetY = 9;
