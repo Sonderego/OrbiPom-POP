@@ -4,7 +4,7 @@
 
 ![OrbiPom！POP！游戏画面](gameplay.png)
 
-[观看带音效的三连击演示](OrbiPom_POP_demo.mp4) · [查看上板指南](上板指南.md)
+[观看带音效的三连击演示](OrbiPom_POP_demo.mp4) · [查看上板指南](上板指南.md) · [下载 FPGA 位流](https://github.com/Sonderego/OrbiPom-POP/releases/latest)
 
 ## 游戏规则
 
