@@ -1,0 +1,24 @@
+name: OrbiPom Web tests
+on:
+  push:
+    paths:
+      - 'web/**'
+      - '.github/workflows/web-test.yml'
+  pull_request:
+    paths:
+      - 'web/**'
+      - '.github/workflows/web-test.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: node --test web/tests/game.test.js

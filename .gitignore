@@ -3,3 +3,7 @@
 *.jou
 *.log
 *.wdb
+*.vvp
+_site/
+.DS_Store
+Thumbs.db

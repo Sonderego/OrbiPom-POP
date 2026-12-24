@@ -1,0 +1,251 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { OrbiGame, matchRows, runs, compact, rules } = require('../src/game.js');
+const empty = () => Array(56).fill(0);
+const make = (seed = 42, mode = 'growth') => {
+  const g = new OrbiGame();
+  g.reset('aim', mode, seed);
+  return g;
+};
+function settle(g) {
+  g.tick(30000);
+  assert.equal(g.phase, 'aim');
+}
+function drop(g, c, t) {
+  if (t) g.current = t;
+  g.drop(c);
+  settle(g);
+}
+for (const length of [3, 4, 5, 8]) {
+  test('横向 ' + length + ' 连，每格只结算一次', () => {
+    const b = empty();
+    b.fill(2, 24, 24 + length);
+    assert.deepEqual(
+      matchRows(b),
+      Array.from({ length }, (_, i) => 24 + i),
+    );
+  });
+}
+test('纵向、斜向、空格与跨行相邻均不匹配', () => {
+  const b = empty();
+  for (const i of [0, 8, 16, 24, 1, 10, 19, 30, 31, 32, 33]) b[i] = 4;
+  assert.deepEqual(matchRows(b), []);
+});
+test('同轮分段提示、统一计分、只充一点', () => {
+  const g = make();
+  g.board.splice(48, 8, 1, 1, 1, 0, 2, 2, 2, 2);
+  g.board.fill(1, 40, 43);
+  assert.deepEqual(runs(g.board), [
+    [40, 41, 42],
+    [48, 49, 50],
+    [52, 53, 54, 55],
+  ]);
+  g.check();
+  assert.equal(g.groups.length, 3);
+  settle(g);
+  assert.deepEqual([g.points, g.energy, g.highest], [10, 1, 1]);
+});
+test('第七只合法，已满列外可投，第八只触发 OVERFLOW', () => {
+  const g = make();
+  for (let i = 0; i < 7; i++) drop(g, 2, 1);
+  drop(g, 1, 3);
+  assert.equal(g.points, 0);
+  g.drop(2);
+  assert.equal(g.phase, 'over');
+  assert.equal(g.drops, 8);
+  assert.equal(g.snapshot(), null);
+});
+test('换位允许取消、空格和同一格不扣能量，合法换位消耗 3 再充 1', () => {
+  const g = make();
+  g.energy = 3;
+  g.skill(1);
+  assert.equal(g.phase, 'aim');
+  g.board.splice(48, 3, 2, 1, 1);
+  g.board[55] = 1;
+  g.skill(1);
+  g.pick(10);
+  assert.equal(g.picked, -1);
+  g.pick(55);
+  g.pick(55);
+  g.skill(1);
+  assert.equal(g.energy, 3);
+  g.skill(1);
+  g.pick(48);
+  g.pick(55);
+  settle(g);
+  assert.deepEqual([g.points, g.energy, g.board[55]], [3, 1, 2]);
+});
+test('重力反转不颠倒列内顺序，无匹配时原样返回', () => {
+  const g = make();
+  drop(g, 4, 1);
+  drop(g, 4, 2);
+  const before = g.board.slice();
+  g.energy = 5;
+  g.skill(2);
+  assert.ok(g.up);
+  assert.equal(g.energy, 0);
+  assert.deepEqual(g.newBoard, compact(before, true).result);
+  assert.deepEqual([g.newBoard[4], g.newBoard[12]], [2, 1]);
+  settle(g);
+  assert.deepEqual(g.board, before);
+  assert.equal(g.up, false);
+});
+test('直接清行只加分，后续自然消除正常充能', () => {
+  const g = make();
+  g.energy = 7;
+  g.skill(3);
+  assert.equal(g.energy, 7);
+  g.board[48] = 5;
+  g.board[40] = 2;
+  g.skill(3);
+  settle(g);
+  assert.deepEqual([g.points, g.energy, g.board[48], g.highest], [1, 0, 2, 0]);
+  g.board.splice(48, 3, 2, 3, 4);
+  g.board.fill(5, 40, 43);
+  g.energy = 7;
+  g.skill(3);
+  settle(g);
+  assert.deepEqual([g.points, g.energy, g.highest], [7, 1, 1]);
+});
+test('初始技能边界与七点封顶', () => {
+  const g = make();
+  g.board.splice(48, 2, 3, 5);
+  for (const n of [1, 2, 3]) {
+    g.energy = 2 * n;
+    g.skill(n);
+    assert.equal(g.energy, 2 * n);
+    assert.equal(g.phase, 'aim');
+  }
+  g.energy = 7;
+  g.board.fill(3, 48, 51);
+  g.check();
+  settle(g);
+  assert.equal(g.energy, 7);
+});
+test('成长四次解锁，经典固定五种，150 分起三个技能减费', () => {
+  for (const [score, n] of [
+    [0, 5],
+    [49, 5],
+    [50, 6],
+    [99, 6],
+    [100, 7],
+    [149, 7],
+    [150, 8],
+    [199, 8],
+    [200, 9],
+  ]) {
+    assert.equal(rules('growth', score).types, n);
+    assert.equal(rules('growth', score).cap, score >= 100 ? 10 : 7);
+    assert.deepEqual(rules('growth', score).costs, score >= 150 ? [2, 4, 6] : [3, 5, 7]);
+    assert.deepEqual(rules('classic', score), rules('growth', 0));
+    const g = make();
+    g.points = score;
+    assert.equal(new Set(Array.from({ length: 500 }, () => g.roll())).size, n);
+  }
+  for (const n of [1, 2, 3]) {
+    const g = make();
+    g.points = 151;
+    g.board.splice(48, 2, 1, 4);
+    g.energy = 2 * n;
+    g.skill(n);
+    if (n === 1) {
+      g.pick(48);
+      g.pick(49);
+    }
+    settle(g);
+    assert.equal(g.energy, 0);
+  }
+});
+test('跨越 100 时扩容，能量最多 10，分数可超过 999', () => {
+  const g = make();
+  g.points = 98;
+  g.energy = 7;
+  for (let i = 0; i < 5; i++) {
+    g.board.fill(4, 48, 51);
+    g.check();
+    settle(g);
+    assert.equal(g.energy, Math.min(8 + i, 10));
+  }
+  g.points = 999;
+  g.board.fill(9, 48, 51);
+  g.check();
+  settle(g);
+  assert.equal(g.points, 1002);
+  assert.equal(g.energy, 10);
+});
+test('固定种子和相同操作产生同一棋盘，恢复后后续序列相同', () => {
+  const a = make(0),
+    b = make(0);
+  for (let i = 0; i < 28; i++) {
+    drop(a, i % 8);
+    drop(b, i % 8);
+    assert.deepEqual(a.snapshot(), b.snapshot());
+  }
+  const state = JSON.parse(JSON.stringify(a.snapshot()));
+  const restored = make(396, 'classic');
+  assert.ok(restored.restore(state));
+  assert.deepEqual(restored.snapshot(), state);
+  for (let i = 0; i < 200; i++) assert.equal(a.roll(), restored.roll());
+  assert.notEqual(make(9).seed, make(10).seed);
+});
+test('存档只接受落稳的合法棋盘，恢复时不共享数组', () => {
+  const g = make(17, 'classic');
+  drop(g, 4, 2);
+  const s = g.snapshot();
+  assert.equal(g.restore({ ...s, energy: 8 }), false);
+  assert.equal(g.restore({ ...s, board: [0] }), false);
+  assert.equal(g.restore({ ...s, seed: -1 }), false);
+  assert.equal(g.restore({ ...s, current: 7 }), false);
+  assert.equal(g.restore({ ...s, board: Array(56).fill(5) }), false);
+  assert.equal(g.restore({ ...s, board: [1, ...empty().slice(1)] }), false);
+  assert.ok(g.restore(s));
+  g.board[52] = 4;
+  assert.equal(s.board[52], 2);
+  g.drop(3);
+  assert.equal(g.snapshot(), null);
+});
+// The 56 cells of the FPGA testbench are packed as little-endian 3-bit fields.
+const unpack = (h) =>
+  Array.from({ length: 56 }, (_, i) => Number((BigInt('0x' + h) >> BigInt(3 * i)) & 7n));
+for (const [waves, points, source, result] of [
+  [2, 7, '0034ca00265200008b000040000000000000000000', '00204a00004b000000000000000000000000000000'],
+  [3, 9, '0d271909a8a40cb4a1098310060600000000000000', '0d269909b2110c8600098000060000000000000000'],
+])
+  test('FPGA 反转样例 · ' + waves + ' 连击的逐格终局', () => {
+    const g = make();
+    g.board = unpack(source);
+    g.energy = 5;
+    g.skill(2);
+    settle(g);
+    assert.deepEqual([g.energy, g.points, g.highest], [waves, points, waves]);
+    assert.deepEqual(g.board, unpack(result));
+  });
+
+test('跨门槛的闪烁期间能量也不超过当前上限，预告的两只不被替换', () => {
+  const g = make();
+  g.points = 98;
+  g.energy = 7;
+  const pair = [g.current, g.next];
+  g.board.fill(3, 48, 51);
+  g.check();
+  g.tick(281);
+  assert.deepEqual([g.energy, g.settings.cap], [7, 7]);
+  g.tick(1);
+  assert.deepEqual([g.energy, g.settings.cap], [8, 10]);
+  assert.deepEqual([g.current, g.next], pair);
+});
+test('金色山团团只和自身匹配，经典模式不会解锁', () => {
+  const g = make(7, 'classic');
+  g.points = 300;
+  for (let i = 0; i < 200; i++) assert.ok(g.roll() <= 5);
+  g.reset('aim', 'growth', 7);
+  g.points = 200;
+  drop(g, 0, 9);
+  drop(g, 1, 1);
+  drop(g, 2, 9);
+  assert.equal(g.points, 200);
+  drop(g, 3, 9);
+  drop(g, 4, 9);
+  assert.equal(g.points, 203);
+});
