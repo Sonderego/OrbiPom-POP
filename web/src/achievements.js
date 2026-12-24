@@ -201,6 +201,55 @@ const ACHIEVEMENTS = [
     stat: 'totalCleared',
     target: 500,
   },
+  // 肉鸽构筑专属成就 (6)
+  {
+    id: 'rogue_start',
+    name: '初探肉鸽',
+    desc: '在肉鸽模式中完成首次卡牌构筑选择',
+    cat: 'mode',
+    tier: 'bronze',
+    icon: '🃏',
+  },
+  {
+    id: 'rogue_5cards',
+    name: '牌组初成',
+    desc: '单局肉鸽模式收集 5 张及以上构筑卡牌',
+    cat: 'mode',
+    tier: 'silver',
+    icon: '🎴',
+  },
+  {
+    id: 'rogue_synergy',
+    name: '终末羁绊',
+    desc: '单局肉鸽同时拥有 2 张及以上角色专属应援牌',
+    cat: 'growth',
+    tier: 'gold',
+    icon: '💫',
+  },
+  {
+    id: 'rogue_shield',
+    name: '名刀司命',
+    desc: '在肉鸽模式触发「应急护盾」红线绝境保命',
+    cat: 'skill',
+    tier: 'silver',
+    icon: '🛡️',
+  },
+  {
+    id: 'rogue_win',
+    name: '终末构筑师',
+    desc: '肉鸽模式突破 1000 分成功通关',
+    cat: 'mode',
+    tier: 'gold',
+    icon: '🏆',
+  },
+  {
+    id: 'rogue_endless',
+    name: '无尽传说',
+    desc: '肉鸽无尽模式单局突破 2000 分',
+    cat: 'mode',
+    tier: 'gold',
+    icon: '🌠',
+  },
 ];
 
 const BY_ID = Object.fromEntries(ACHIEVEMENTS.map((a) => [a.id, a]));
@@ -254,6 +303,19 @@ function evaluate(state, eventName, payload, game, now = Date.now()) {
     return newly;
   }
 
+  if (eventName === 'shieldSave') {
+    grant('rogue_shield');
+    return newly;
+  }
+
+  if (eventName === 'cardPicked') {
+    grant('rogue_start');
+  }
+
+  if (eventName === 'victory') {
+    grant('rogue_win');
+  }
+
   if (eventName === 'safe' && typeof payload === 'number' && payload <= 1500) {
     grant('clutch_save');
     return newly;
@@ -290,6 +352,14 @@ function evaluate(state, eventName, payload, game, now = Date.now()) {
     if ((game.mode === 'growth' || game.mode === 'daily') && game.points >= 300) grant('cold_300');
     if (game.mode === 'blitz' && game.points >= 150) grant('blitz_150');
     if (game.mode === 'blitz' && game.blitzAddedMs >= 20000) grant('blitz_time20');
+    if (game.mode === 'rogue' && game.rogue) {
+      if (game.rogue.cards.length >= 1) grant('rogue_start');
+      if (game.rogue.cards.length >= 5) grant('rogue_5cards');
+      const petCards = game.rogue.cards.filter((id) => /^pet_[1-9]$/.test(id)).length;
+      if (petCards >= 2) grant('rogue_synergy');
+      if (game.rogue.won || game.points >= 1000) grant('rogue_win');
+      if (game.rogue.endless && game.points >= 2000) grant('rogue_endless');
+    }
   }
 
   return newly;

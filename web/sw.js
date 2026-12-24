@@ -1,11 +1,12 @@
 'use strict';
 // Cache only this game's resources, even on a shared github.io origin.
 const prefix = 'orbipom:' + self.registration.scope + ':';
-const cacheName = prefix + '9';
+const cacheName = prefix + '10';
 const files = [
   './index.html',
   './style.css',
   './manifest.json',
+  './src/roguelike.js',
   './src/game.js',
   './src/achievements.js',
   './src/app.js',
