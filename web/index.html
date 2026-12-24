@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="only light" />
     <meta name="theme-color" content="#33217e" />
     <title>消除！山团团！ · OrbiPom! POP!</title>
     <meta
@@ -60,6 +61,16 @@
           <path d="M2 8h5l6-5v18l-6-5H2z" fill="currentColor" />
           <path d="m16 9 6 6m0-6-6 6" class="stroke" />
         </symbol>
+        <symbol id="music" viewBox="0 0 24 24">
+          <path d="M9 18V5l12-2v13" class="stroke" />
+          <circle cx="6" cy="18" r="3" fill="currentColor" />
+          <circle cx="18" cy="16" r="3" fill="currentColor" />
+        </symbol>
+        <symbol id="musicOff" viewBox="0 0 24 24">
+          <path d="M9 18V9m3-4.5L21 3v10" class="stroke" />
+          <circle cx="6" cy="18" r="3" fill="currentColor" />
+          <path d="m3 3 18 18" class="stroke" />
+        </symbol>
         <symbol id="share" viewBox="0 0 24 24">
           <path d="m18 5-12 7 12 7" class="stroke" />
           <g fill="currentColor">
@@ -110,13 +121,16 @@
       <header>
         <button id="history" class="best glass" aria-label="查看本机战绩" title="查看本机战绩">
           <svg><use href="#cup" /></svg>
-          <span>最高分</span>
+          <span id="bestLabel">挑战最高</span>
           <b id="best">000</b>
           <em>战绩</em>
         </button>
         <div class="tools">
-          <button id="bgBtn" class="glass circle" title="切换背景" aria-label="切换背景">
+          <button id="bgBtn" class="glass circle" title="选择主题背景" aria-label="选择主题背景">
             <svg><use href="#scene" /></svg>
+          </button>
+          <button id="bgmBtn" class="glass circle" title="关闭背景音乐（相见欢）" aria-label="关闭背景音乐（相见欢）">
+            <svg><use href="#music" /></svg>
           </button>
           <button id="audio" class="glass circle" title="关闭音效" aria-label="关闭音效">
             <svg><use href="#sound" /></svg>
@@ -149,6 +163,7 @@
             <button data-mode="daily" aria-pressed="false">今日挑战</button>
             <button data-mode="classic" aria-pressed="false">经典模式</button>
           </div>
+          <div id="dailyMeta" class="dailyMeta" hidden></div>
           <div id="saved" class="soft" hidden></div>
           <button class="go" id="start">
             <svg><use href="#play" /></svg>
@@ -172,7 +187,7 @@
           <div id="well">
             <canvas
               id="board"
-              aria-label="8 列 7 行棋盘，点击一列投放，或用左右方向键选列、空格投放"
+              aria-label="9 列 8 行棋盘，点击一列投放，或用左右方向键选列、空格投放"
               role="application"
             ></canvas>
             <div id="combo" aria-live="polite"></div>
@@ -180,7 +195,9 @@
           <aside>
             <div class="preview">
               <span>下一只</span>
-              <img id="next" alt="下一只山团团" />
+              <div class="nextWrap" id="nextWrap">
+                <img id="next" alt="下一只山团团" />
+              </div>
             </div>
             <div class="score">
               <span>得分</span>
@@ -243,20 +260,24 @@
             <p>
               点击一列投放，或左右拖动后松手。横向连成
               <b>3 只及以上</b>
-              相同山团团即可消除。竖排不消，向满列投放会结束本局。
+              相同山团团即可消除（落点能直接三连时会自动金色高亮提示），竖排不消。
+            </p>
+            <p>
+              棋盘顶部第 8 行为<b>红线预警区</b>：某列堆到第 8 只越过红线时，该列亮起呼吸红光并开启
+              <b>5 秒自救倒计时</b>。5 秒内消除或发动技能回落红线以下即可化险为夷，超时仍超线则结束本局。已满 8 只的列无法继续误投。
             </p>
             <p>每消除一只得 1 分，每轮自然消除充 1 点能量。补位后再消除就能打出连击！</p>
             <dl>
               <dt>1　换位 · 3 点</dt>
-              <dd>依次选择两只交换，再按技能可取消。</dd>
+              <dd>依次点选或直接拖动两只山团团交换；再点已选首格可取消重选，右键或再按 1 退出。</dd>
               <dt>2　重力反转 · 4 点</dt>
               <dd>全盘上浮，在顶部消除后落回再检查。</dd>
               <dt>3　清底行 · 7 点</dt>
-              <dd>移除底行，直接清行只计分、不充能。</dd>
+              <dd>移除底行，直接清行只计分、不充能，可用来紧急解救超线列。</dd>
             </dl>
             <p>
               <b>经典模式</b>
-              固定五种山团团，能量上限 7：
+              保留原版 FPGA 8 列布局与固定五种山团团（7 行安全区 + 1 行红线预警区），能量上限 7：
             </p>
             <div class="milestones classic">
               <span>
@@ -282,7 +303,7 @@
             </div>
             <p>
               <b>挑战模式</b>
-              每到一个分数门槛，依次解锁新伙伴与强化效果：
+              升级为 9 列棋盘（7 行安全区 + 1 行红线预警区），随得分依次解锁新伙伴与强化效果：
             </p>
             <div class="milestones">
               <span>
@@ -307,15 +328,16 @@
               </span>
             </div>
             <p>
-              100 分起能量上限升至 10，且 2 Combo 起额外 +1 能量。150 分起三个技能消耗降为 2 / 3 /
-              6。200 分解锁金色百搭<b>管理员</b>（约 8% 概率），可与任意同排相邻山团团凑成三连。
+              100 分起能量上限升至 10，且 2 Combo 起额外 +1 能量。150 分起技能消耗降为 3 / 3 /
+              6（换位保持 3 点）。200 分解锁金色百搭<b>管理员</b>（约 8% 概率），可与任意同排相邻山团团凑成三连。250
+              分起出现<b>冰封山团团</b>（约 12%，300 分起升至 18%）：无法换位，参与三连时先碎冰留在原地（再消一次才消失），上下左右相邻格消除也会顺带震碎冰壳；清底行可直接清除。
             </p>
             <p>
               <b>今日挑战</b>
-              采用挑战模式规则，每天 00:00 更新固定发牌顺序，所有人抽到的山团团完全一致，适合和朋友同盘比拼。
+              采用挑战模式规则，每天 00:00 更新固定发牌顺序，所有人抽到的山团团完全一致，适合和朋友同盘比拼。右上角可自由切换 8 套主题风景，并独立开关背景音乐《相见欢》与音效。
             </p>
             <p class="keys">
-              A / D 或方向键选列，空格投放或确认，数字 1–3 发动技能。换位时用方向键或 WASD 选格，Esc
+              A / D 或方向键选列，空格或 Enter 投放/确认，数字 1–3 发动技能。换位时用方向键或 WASD 选格，Esc
               或右键取消。P 或 Esc 暂停。暂停、结算时按 R 重开。
             </p>
             <p class="origin">源自 Nexys A7-100T FPGA 课程作品（Verilog RTL）</p>
@@ -333,6 +355,7 @@
             <b id="final"></b>
             <p id="recordLine"></p>
             <p id="dropLine"></p>
+            <p id="statLine" class="statLine" hidden></p>
             <button class="go" id="again">再来一局</button>
             <div class="actions">
               <button id="card" class="minor">保存战绩图</button>
@@ -342,9 +365,21 @@
             <button id="back" class="minor">返回主菜单</button>
           </div>
           <div id="historyPanel" hidden>
+            <div class="tabs" id="historyTabs" role="tablist" aria-label="按模式筛选战绩">
+              <button role="tab" data-tab="all" aria-selected="true">全部</button>
+              <button role="tab" data-tab="growth" aria-selected="false">挑战</button>
+              <button role="tab" data-tab="daily" aria-selected="false">今日</button>
+              <button role="tab" data-tab="classic" aria-selected="false">经典</button>
+            </div>
+            <div id="modeBestBar" class="modeBestBar"></div>
             <p id="historyInfo"></p>
             <div id="records"></div>
             <button id="historyDone" class="minor">返回</button>
+          </div>
+          <div id="themePanel" hidden>
+            <p class="themeIntro">共 8 套风景主题，自带专属氛围粒子与配色</p>
+            <div id="themeGrid" class="themeGrid"></div>
+            <button id="themeDone" class="minor">完成</button>
           </div>
           <div id="freshPanel" hidden>
             <p>开始新对局会替换上次的进度。</p>

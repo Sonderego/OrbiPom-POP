@@ -35,7 +35,7 @@
 
 ## 网页版（GitHub Pages）
 
-[web/](web/README.md) 目录是完整还原 FPGA 规则并附带扩展**挑战模式**、**今日挑战（同种子 PK）**与 **4 套主题背景切换**的纯静态前端实现（零后端依赖，支持桌面键盘/鼠标与移动端触控、Web Audio 音效及离线 PWA）：
+[web/](web/README.md) 目录是完整还原 FPGA 规则并附带扩展**挑战模式**、**今日挑战（同种子 PK）**、**顶部红线 5 秒自救倒计时**、**《相见欢》BGM 独立开关**与 **8 套风景主题面板**的纯静态前端实现（零后端依赖，支持桌面键盘/鼠标与移动端触控、Web Audio 音效及离线 PWA）：
 
 - **在线游玩**：开启仓库的 GitHub Pages（**Settings → Pages → Source: GitHub Actions**）后，可通过 [https://sonderego.github.io/OrbiPom-POP/](https://sonderego.github.io/OrbiPom-POP/) 访问。
 - **本地预览**：在 `web/` 目录下启动任意静态服务器（例如 `python -m http.server 8000`），然后打开 `http://localhost:8000`。

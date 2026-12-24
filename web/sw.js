@@ -1,7 +1,7 @@
 'use strict';
 // Cache only this game's resources, even on a shared github.io origin.
 const prefix = 'orbipom:' + self.registration.scope + ':';
-const cacheName = prefix + '4';
+const cacheName = prefix + '8';
 const files = [
   './index.html',
   './style.css',
@@ -13,14 +13,20 @@ const files = [
   './assets/icon-192.png',
   './assets/icon-512.png',
   './assets/bg-christmas.webp',
+  './assets/bg-maple-onsen.webp',
+  './assets/bg-glowwood.webp',
   './assets/bg-beach.webp',
   './assets/bg-clouds.webp',
   './assets/sky.webp',
+  './assets/bg-aurora-rail.webp',
+  './assets/bg-lantern-river.webp',
   './assets/title.webp',
   ...Array.from({ length: 9 }, (_, n) => './assets/p' + (n + 1) + '.webp'),
 ];
+// BGM is cached on demand after first playback so initial install stays fast.
+const runtimeFiles = ['./assets/bgm-xiangjianhuan.mp3'];
 const full = (path) => new URL(path, self.registration.scope).href;
-const known = new Set(files.map(full));
+const known = new Set([...files, ...runtimeFiles].map(full));
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
