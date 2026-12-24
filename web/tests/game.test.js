@@ -81,7 +81,7 @@ test('重力反转不颠倒列内顺序，无匹配时原样返回', () => {
   drop(g, 4, 1);
   drop(g, 4, 2);
   const before = g.board.slice();
-  g.energy = 5;
+  g.energy = 4;
   g.skill(2);
   assert.ok(g.up);
   assert.equal(g.energy, 0);
@@ -108,13 +108,17 @@ test('直接清行只加分，后续自然消除正常充能', () => {
   settle(g);
   assert.deepEqual([g.points, g.energy, g.highest], [7, 1, 1]);
 });
-test('初始技能边界与七点封顶', () => {
+test('初始技能边界（3/4/7）与七点封顶', () => {
   const g = make();
   g.board.splice(48, 2, 3, 5);
-  for (const n of [1, 2, 3]) {
-    g.energy = 2 * n;
+  for (const [n, shortEnergy] of [
+    [1, 2],
+    [2, 3],
+    [3, 6],
+  ]) {
+    g.energy = shortEnergy;
     g.skill(n);
-    assert.equal(g.energy, 2 * n);
+    assert.equal(g.energy, shortEnergy);
     assert.equal(g.phase, 'aim');
   }
   g.energy = 7;
@@ -123,7 +127,7 @@ test('初始技能边界与七点封顶', () => {
   settle(g);
   assert.equal(g.energy, 7);
 });
-test('成长四次解锁，经典固定五种，150 分起三个技能减费', () => {
+test('挑战模式四次解锁，经典固定五种，150 分起技能降为 2/3/6', () => {
   for (const [score, n] of [
     [0, 5],
     [49, 5],
@@ -135,19 +139,30 @@ test('成长四次解锁，经典固定五种，150 分起三个技能减费', (
     [199, 8],
     [200, 9],
   ]) {
-    assert.equal(rules('growth', score).types, n);
-    assert.equal(rules('growth', score).cap, score >= 100 ? 10 : 7);
-    assert.deepEqual(rules('growth', score).costs, score >= 150 ? [2, 4, 6] : [3, 5, 7]);
+    const r = rules('growth', score);
+    assert.equal(r.types, n);
+    assert.equal(r.cap, score >= 100 ? 10 : 7);
+    assert.deepEqual(r.costs, score >= 150 ? [2, 3, 6] : [3, 4, 7]);
+    assert.equal(r.comboBonus, score >= 100);
+    assert.equal(r.wild, score >= 200);
     assert.deepEqual(rules('classic', score), rules('growth', 0));
     const g = make();
     g.points = score;
     assert.equal(new Set(Array.from({ length: 500 }, () => g.roll())).size, n);
   }
-  for (const n of [1, 2, 3]) {
+  for (const [n, cost] of [
+    [1, 2],
+    [2, 3],
+    [3, 6],
+  ]) {
     const g = make();
     g.points = 151;
     g.board.splice(48, 2, 1, 4);
-    g.energy = 2 * n;
+    g.energy = cost - 1;
+    g.skill(n);
+    assert.equal(g.energy, cost - 1);
+    assert.equal(g.phase, 'aim');
+    g.energy = cost;
     g.skill(n);
     if (n === 1) {
       g.pick(48);
@@ -215,7 +230,7 @@ for (const [waves, points, source, result] of [
   test('FPGA 反转样例 · ' + waves + ' 连击的逐格终局', () => {
     const g = make();
     g.board = unpack(source);
-    g.energy = 5;
+    g.energy = 4;
     g.skill(2);
     settle(g);
     assert.deepEqual([g.energy, g.points, g.highest], [waves, points, waves]);
@@ -235,17 +250,118 @@ test('跨门槛的闪烁期间能量也不超过当前上限，预告的两只�
   assert.deepEqual([g.energy, g.settings.cap], [8, 10]);
   assert.deepEqual([g.current, g.next], pair);
 });
-test('金色山团团只和自身匹配，经典模式不会解锁', () => {
-  const g = make(7, 'classic');
-  g.points = 300;
-  for (let i = 0; i < 200; i++) assert.ok(g.roll() <= 5);
-  g.reset('aim', 'growth', 7);
+test('100 分起 2 Combo 及以上每波额外 +1 能量，经典模式不触发', () => {
+  const board3 = '0d271909a8a40cb4a1098310060600000000000000';
+  const g = make(42, 'growth');
+  g.points = 100;
+  g.board = unpack(board3);
+  g.energy = 4;
+  g.skill(2);
+  settle(g);
+  // Wave 1 (+1) + Wave 2 (+2) + Wave 3 (+2) = 5 energy
+  assert.deepEqual([g.energy, g.points, g.highest], [5, 109, 3]);
+
+  // Energy cap at 10 still holds under combo bonus
+  g.points = 100;
+  g.board = unpack(board3);
+  g.energy = 10;
+  g.skill(2);
+  settle(g);
+  assert.equal(g.energy, 10);
+
+  // Classic mode does not receive combo bonus at 100+ points
+  const c = make(42, 'classic');
+  c.points = 100;
+  c.board = unpack(board3);
+  c.energy = 4;
+  c.skill(2);
+  settle(c);
+  assert.deepEqual([c.energy, c.points, c.highest], [3, 109, 3]);
+});
+test('200 分解锁金色百搭「管理员」(p9)，经典模式不解锁且出现率约 8%', () => {
+  const c = make(7, 'classic');
+  c.points = 300;
+  for (let i = 0; i < 500; i++) assert.ok(c.roll() <= 5);
+
+  const g = make(7, 'growth');
   g.points = 200;
-  drop(g, 0, 9);
-  drop(g, 1, 1);
-  drop(g, 2, 9);
-  assert.equal(g.points, 200);
-  drop(g, 3, 9);
-  drop(g, 4, 9);
-  assert.equal(g.points, 203);
+  const counts = Array(10).fill(0);
+  const total = 20000;
+  for (let i = 0; i < total; i++) counts[g.roll()]++;
+  const wildRate = counts[9] / total;
+  assert.ok(wildRate > 0.072 && wildRate < 0.088, 'wild rate out of range: ' + wildRate);
+  for (let t = 1; t <= 8; t++) {
+    const rate = counts[t] / total;
+    assert.ok(rate > 0.105 && rate < 0.125, 'type ' + t + ' rate out of range: ' + rate);
+  }
+});
+test('金色百搭横向匹配：单色、纯金、共享桥接不重复计分且不误消', () => {
+  for (const seq of [
+    [9, 1, 1],
+    [1, 9, 1],
+    [1, 1, 9],
+    [9, 9, 1],
+    [9, 1, 9],
+    [1, 9, 9],
+    [9, 9, 9],
+  ]) {
+    const b = empty();
+    b.splice(48, 3, ...seq);
+    assert.deepEqual(runs(b), [[48, 49, 50]]);
+  }
+  for (const seq of [
+    [1, 2, 9],
+    [1, 9, 2],
+    [9, 1, 2],
+  ]) {
+    const b = empty();
+    b.splice(48, 3, ...seq);
+    assert.deepEqual(runs(b), []);
+  }
+  // 1, 9, 2, 2 -> only [49, 50, 51] clears; index 48 stays
+  {
+    const b = empty();
+    b.splice(48, 4, 1, 9, 2, 2);
+    assert.deepEqual(runs(b), [[49, 50, 51]]);
+  }
+  // 1, 9, 2, 9, 1 -> only [49, 50, 51] clears; outer 1s stay
+  {
+    const b = empty();
+    b.splice(48, 5, 1, 9, 2, 9, 1);
+    assert.deepEqual(runs(b), [[49, 50, 51]]);
+  }
+  // Shared bridge 1, 1, 9, 2, 2 -> merged into one 5-cell run (scored once)
+  {
+    const g = make(7, 'growth');
+    g.points = 200;
+    g.board.splice(48, 5, 1, 1, 9, 2, 2);
+    assert.deepEqual(runs(g.board), [[48, 49, 50, 51, 52]]);
+    assert.deepEqual(matchRows(g.board), [48, 49, 50, 51, 52]);
+    g.check();
+    settle(g);
+    assert.deepEqual([g.points, g.energy], [205, 1]);
+  }
+  // Double-wild bridge 1, 9, 9, 2 -> merged 4-cell run
+  {
+    const b = empty();
+    b.splice(48, 4, 1, 9, 9, 2);
+    assert.deepEqual(runs(b), [[48, 49, 50, 51]]);
+  }
+  // Disjoint adjacent matches stay separate groups
+  {
+    const b = empty();
+    b.splice(48, 6, 1, 9, 1, 2, 9, 2);
+    assert.deepEqual(runs(b), [
+      [48, 49, 50],
+      [51, 52, 53],
+    ]);
+  }
+  {
+    const b = empty();
+    b.splice(48, 6, 1, 1, 1, 2, 2, 2);
+    assert.deepEqual(runs(b), [
+      [48, 49, 50],
+      [51, 52, 53],
+    ]);
+  }
 });

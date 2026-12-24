@@ -17,7 +17,8 @@ const pets = [
     return img;
   }),
 ];
-const modeName = (m) => (m === 'classic' ? '经典模式' : '成长模式');
+const modeName = (m) => (m === 'classic' ? '经典模式' : '挑战模式');
+const unlockNames = ['', '诀', '庄方宜', '提弗洛斯', '管理员'];
 const read = (k, d) => {
   try {
     return localStorage.getItem('orbipom.' + k) ?? d;
@@ -165,12 +166,12 @@ function soundButton() {
     .setAttribute('href', quiet ? '#mute' : '#sound');
   OrbiAudio.mute(quiet);
 }
-function toast(msg, pet = 0) {
+function toast(msg, pet = 0, ms = 1350) {
   clearTimeout(toastTimer);
   $('toast').textContent = msg;
   if (pet) $('toast').prepend(pets[pet].cloneNode());
   $('toast').hidden = false;
-  toastTimer = setTimeout(() => ($('toast').hidden = true), 1350);
+  toastTimer = setTimeout(() => ($('toast').hidden = true), ms);
 }
 function updateBest() {
   best = Math.max(best, g.points, Number(read('best', 0)) || 0);
@@ -190,7 +191,8 @@ function sync() {
     const image = badge.querySelector('img'),
       src = pets[6 + level].src;
     if (image.src !== src) image.src = src;
-    badge.querySelector('span').textContent = '再得 ' + (milestones[level] - g.points) + ' 分解锁';
+    badge.querySelector('span').textContent =
+      '再得 ' + (milestones[level] - g.points) + ' 分解锁 ' + unlockNames[level + 1];
   }
   if (g.phase === 'menu') menuState();
   $('power').textContent = g.energy + ' / ' + cap;
@@ -243,7 +245,17 @@ function event(name, val) {
   } else if (name === 'state' && g.phase === 'aim') {
     if (g.drops) saveCheckpoint();
   } else if (name === 'unlock') {
-    toast(['', '新伙伴加入！', '能量上限升至 10', '技能消耗各减 1', '金色山团团加入！'][val], 5 + val);
+    toast(
+      [
+        '',
+        '诀加入！',
+        '庄方宜加入！上限 10 · 2 Combo +1 能量',
+        '提弗洛斯加入！技能消耗 2 / 3 / 6',
+        '管理员加入！金色万能百搭',
+      ][val],
+      5 + val,
+      2400,
+    );
   } else if (name === 'flash') {
     sound('pop', g.direct ? 0 : Math.min(4, g.combo));
     if (g.combo > 1) {
@@ -672,16 +684,30 @@ function sparkle(x, y, r, col) {
 function tile(type, x, y, sx = 1, sy = 1, rot = 0, light = false) {
   const im = pets[type];
   if (!im?.naturalWidth) return;
+  const wild = type === 9;
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(rot);
   ctx.scale(sx, sy);
   box(-47, -42, 94, 91, 21, '#20104479');
-  box(-46, -45, 92, 91, 20, '#eab5a4', '#321a57', 2.5);
-  box(-45, -46, 90, 85, 19, light ? '#fbfff0' : '#fff1d6', light ? '#c1ffed' : '#fffdf2', 3);
+  box(-46, -45, 92, 91, 20, wild ? '#e8a838' : '#eab5a4', '#321a57', 2.5);
+  box(
+    -45,
+    -46,
+    90,
+    85,
+    19,
+    wild ? '#fff6bf' : light ? '#fbfff0' : '#fff1d6',
+    wild ? '#ffdc57' : light ? '#c1ffed' : '#fffdf2',
+    3,
+  );
   const h = [0, 91, 82, 83, 88, 83, 70, 87, 98, 108][type],
     w = (h * im.naturalWidth) / im.naturalHeight;
   ctx.drawImage(im, -w / 2, -h / 2 - 3, w, h);
+  if (wild) {
+    sparkle(-31, -31, 8, '#ffcf33');
+    sparkle(31, 24, 6, '#fff8c4');
+  }
   ctx.restore();
 }
 function draw() {
