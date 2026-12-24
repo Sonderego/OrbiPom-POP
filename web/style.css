@@ -2253,3 +2253,529 @@ code {
   color: #9effe2;
   font-size: 0.9em;
 }
+
+/* Roguelike Mode: mode pill, top bar, deck, draft cards, victory, high-cap meter */
+.rogueModeBtn[aria-pressed='false'] {
+  color: #ffe39c;
+}
+.rogueModeBtn[aria-pressed='true'] {
+  background: linear-gradient(135deg, #ffe785, #ff99d6) !important;
+  color: #361354 !important;
+  box-shadow: 0 1px 8px #ff9de077 !important;
+}
+.tabs6 {
+  grid-template-columns: repeat(6, 1fr);
+}
+.tabs6 button {
+  padding: 6px 2px;
+  font-size: 0.78rem;
+}
+.modeBest5 {
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+.modeBest5 > div {
+  padding: 6px 2px;
+}
+.modeBest5 span {
+  font-size: 11px;
+}
+.modeBest5 b {
+  font-size: 14px;
+}
+#meter.mega {
+  gap: 2px;
+}
+#meter.mega i.on {
+  background: linear-gradient(#fff29a, #5cf5c9);
+  box-shadow: 0 0 8px #ffe47877;
+}
+.skill.free {
+  background: linear-gradient(135deg, #fff59a, #ffba52) !important;
+  color: #3a184f !important;
+  box-shadow:
+    0 4px #b85c32,
+    0 0 14px #ffe06699,
+    inset 0 2px #fffc !important;
+}
+.skill.disabled-skill {
+  opacity: 0.36;
+  filter: grayscale(0.7);
+  cursor: not-allowed;
+}
+.rogueBar {
+  position: absolute;
+  top: calc(var(--top) + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(94vw, 660px);
+  padding: 5px 10px 5px 14px;
+  border-radius: 30px;
+  background: linear-gradient(#382173ee, #22134df4);
+  border: 2px solid #d5aaff;
+  box-shadow:
+    0 3px 14px #14083099,
+    0 0 16px #b378ff44;
+  white-space: nowrap;
+}
+.rogueMain {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.rogueGoal {
+  font-size: 13px;
+  font-weight: 900;
+  color: #ffe998;
+  letter-spacing: 0.02em;
+}
+.rogueGoal.contract-next {
+  color: #ffb0f2;
+}
+.rogueSquad {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.rogueSquad img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  border-radius: 50%;
+  background: #23144a;
+  padding: 1px;
+  border: 1.5px solid #bfa6f888;
+}
+.rogueSquad img.spot {
+  border-color: #ffe46e;
+  box-shadow: 0 0 6px #ffe066aa;
+}
+.rogueSquad img.wild-pet {
+  border-color: #ffd84a;
+  background: #614210;
+}
+.rogueBuffs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.rogueBuffs span {
+  font-size: 11px;
+  font-weight: 900;
+  padding: 2px 7px;
+  border-radius: 10px;
+  background: #4e2a94;
+  border: 1px solid #d7b8ff88;
+  color: #fff3b5;
+}
+.deckBtn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 20px;
+  background: linear-gradient(#7148c7, #4a2a8f);
+  border: 1.5px solid #e2c8ff;
+  color: #fff;
+  font-size: 13px;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.deckBtn svg {
+  width: 15px;
+  height: 15px;
+  color: #ffe580;
+}
+.deckBtn b {
+  color: #93ffdc;
+  font-size: 14px;
+}
+@media (max-width: 960px) {
+  .rogueSquad {
+    display: none;
+  }
+}
+@media (max-aspect-ratio: 1/1) {
+  .arena.is-rogue {
+    position: relative;
+    --cell: min(
+      calc((100vw - 38px) / var(--cols)),
+      calc((100dvh - var(--top) - var(--bottom) - 314px) / 9),
+      70px
+    );
+  }
+  #game.is-rogue {
+    padding-top: calc(var(--top) + 98px);
+  }
+  .arena.is-rogue .rogueBar {
+    top: -48px;
+    padding: 4px 8px 4px 11px;
+    gap: 6px;
+    max-width: 96vw;
+  }
+  .arena.is-rogue .rogueGoal {
+    font-size: 12px;
+  }
+  .arena.is-rogue .rogueBuffs span {
+    font-size: 10px;
+    padding: 1px 5px;
+  }
+  .arena.is-rogue .deckBtn {
+    height: 26px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+}
+@media (max-height: 575px) and (orientation: landscape) {
+  .rogueBar {
+    top: 4px;
+    padding: 3px 8px;
+    gap: 6px;
+  }
+  .rogueSquad,
+  .rogueBuffs {
+    display: none !important;
+  }
+  .rogueGoal {
+    font-size: 12px;
+  }
+}
+
+/* Draft modal (wider on desktop for 3-4 cards side-by-side) */
+dialog.wide {
+  width: min(94vw, 840px);
+}
+.draftBanner {
+  padding: 9px 14px;
+  border-radius: 16px;
+  margin-bottom: 14px;
+  font-size: 0.94rem;
+  font-weight: 800;
+  background: #23144cb8;
+  border: 1.5px solid #a896ec88;
+  color: #dcfff5;
+}
+.draftBanner.contract {
+  background: linear-gradient(135deg, #5e1d68e6, #37135ce6);
+  border-color: #ff9be5;
+  color: #ffe8a3;
+  box-shadow: 0 0 18px #f573d844;
+}
+.draftBanner.blessing {
+  background: linear-gradient(135deg, #6b4914e6, #3d215ce6);
+  border-color: #ffe066;
+  color: #fff6b8;
+}
+.draftCards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.draftCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 14px 12px 12px;
+  border-radius: 20px;
+  text-align: left;
+  background: linear-gradient(165deg, #3c2878, #24154f);
+  border: 2.5px solid #96e9ff99;
+  box-shadow:
+    0 6px 16px #12072b88,
+    inset 0 1px #ffffff33;
+  transition:
+    transform 0.16s,
+    box-shadow 0.16s,
+    filter 0.16s;
+}
+.draftCard:hover {
+  transform: translateY(-4px) scale(1.015);
+  box-shadow:
+    0 12px 24px #0e0524aa,
+    0 0 20px #96f2ff55;
+  filter: brightness(1.06);
+}
+.draftCard.rarity-rare {
+  background: linear-gradient(165deg, #4b2a8e, #291559);
+  border-color: #cca2ff;
+}
+.draftCard.rarity-legendary {
+  background: linear-gradient(165deg, #63401c, #33194e 65%);
+  border-color: #ffe066;
+  box-shadow:
+    0 6px 18px #12072b99,
+    0 0 18px #ffdb5c44;
+}
+.draftCard.is-contract {
+  border-color: #ff8ed8;
+  box-shadow:
+    0 6px 18px #12072b99,
+    0 0 16px #ff7ad244;
+}
+.draftCardHead {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.draftArt {
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  background: #1b0f3e;
+  border: 1.5px solid #ffffff30;
+  display: grid;
+  place-items: center;
+  font-size: 25px;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+.draftArt img {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+}
+.draftTitleBox {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.draftTitleBox strong {
+  font-size: 15px;
+  color: #fff;
+  line-height: 1.2;
+}
+.draftCard.rarity-legendary .draftTitleBox strong {
+  color: #ffe98a;
+}
+.draftTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.draftTag {
+  font-size: 10px;
+  font-weight: 900;
+  padding: 1px 6px;
+  border-radius: 8px;
+  background: #ffffff1c;
+  color: #d9ceff;
+}
+.draftTag.r-rare {
+  background: #c792ff33;
+  color: #ebd4ff;
+}
+.draftTag.r-legendary {
+  background: #ffde6633;
+  color: #ffea8a;
+}
+.draftTag.r-contract {
+  background: #ff69c836;
+  color: #ffb8e8;
+}
+.draftBenefit {
+  font-size: 13px;
+  line-height: 1.45;
+  color: #c9ffed;
+  background: #1a103b88;
+  padding: 8px 9px;
+  border-radius: 12px;
+  flex: 1;
+}
+.draftCost {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #ffb3c4;
+  background: #4f152c80;
+  border: 1px solid #ff6b8d55;
+  padding: 6px 9px;
+  border-radius: 11px;
+}
+.draftNoCost {
+  font-size: 11px;
+  color: #a9e9d6;
+  padding: 2px 4px;
+}
+.draftActions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+}
+.draftActions .minor {
+  background: #21194b9c;
+  border-radius: 24px;
+  border: 1px solid #9e8ce6;
+  width: auto;
+  flex: 1;
+  max-width: 220px;
+  margin: 0;
+}
+.draftActions .minor:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+@media (max-width: 640px) {
+  .draftCards {
+    grid-template-columns: 1fr;
+    gap: 9px;
+  }
+  .draftCard {
+    padding: 11px 11px 10px;
+  }
+}
+
+/* Deck inspection panel */
+.deckSquad {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.deckSquad .member {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  background: #221449aa;
+  border: 1.5px solid #9e8be066;
+  border-radius: 13px;
+  padding: 5px 8px;
+  font-size: 11px;
+  color: #e4dbff;
+}
+.deckSquad .member.spot {
+  border-color: #ffe066;
+  color: #ffea94;
+}
+.deckSquad .member.wild {
+  border-color: #ffcf44;
+  background: #4e3413bb;
+  color: #ffec96;
+}
+.deckSquad img {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+}
+.deckSummary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.deckSummary span {
+  font-size: 12px;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 14px;
+  background: #23144cb5;
+  border: 1px solid #a896ec55;
+  color: #c8fff0;
+}
+.deckCounters {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.deckCounters span {
+  font-size: 12px;
+  font-weight: 900;
+  padding: 4px 10px;
+  border-radius: 14px;
+  background: #4a237ed4;
+  border: 1px solid #e0baff88;
+  color: #ffef99;
+}
+.deckList {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 40dvh;
+  overflow: auto;
+  margin-bottom: 14px;
+  text-align: left;
+  scrollbar-width: thin;
+}
+.deckItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: #221449b8;
+  border: 1.5px solid #9684dd55;
+}
+.deckItem.rarity-rare {
+  border-color: #c498ff88;
+}
+.deckItem.rarity-legendary {
+  border-color: #ffe06699;
+}
+.deckItem .draftArt {
+  width: 36px;
+  height: 36px;
+  font-size: 20px;
+  border-radius: 10px;
+}
+.deckItem .draftArt img {
+  width: 31px;
+  height: 31px;
+}
+.deckItem .meta {
+  flex: 1;
+  min-width: 0;
+}
+.deckItem strong {
+  font-size: 13px;
+  color: #fff6c2;
+}
+.deckItem p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: #d6ccff;
+  line-height: 1.38;
+}
+.deckItem .costNote {
+  color: #ffafc2;
+}
+#deckDone {
+  background: #21194b8c;
+  border-radius: 24px;
+  border: 1px solid #9584e1;
+}
+
+/* Victory modal */
+.victoryCrown {
+  font-size: 56px;
+  line-height: 1.1;
+  filter: drop-shadow(0 4px 14px #ffd94a88);
+}
+.victorySub {
+  color: #b7ffea;
+  font-weight: 800;
+}
+.victoryScore {
+  display: block;
+  font:
+    900 3.4rem/1.15 'Trebuchet MS',
+    system-ui;
+  color: var(--gold);
+  text-shadow: 0 4px 0 #8a3456;
+  margin: 4px 0 10px;
+}
+#finishVictory {
+  background: #21194b8c;
+  border-radius: 24px;
+  border: 1px solid #9584e1;
+}

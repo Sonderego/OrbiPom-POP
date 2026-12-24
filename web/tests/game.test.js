@@ -18,6 +18,7 @@ const {
   dailySeed,
 } = require('../src/game.js');
 const OrbiAchievements = require('../src/achievements.js');
+const OrbiRogue = require('../src/roguelike.js');
 
 const empty = (cols = 9) => Array(cols * ROWS).fill(0);
 const rowStart = (r, cols = 9) => r * cols;
@@ -246,7 +247,7 @@ test('暂存槽 Hold：经典模式禁用，挑战模式每回合限用 1 次、
 
   // Snapshot preserves hold, holdFrozen, holdUsed
   const snap = g.snapshot();
-  assert.equal(snap.version, 3);
+  assert.equal(snap.version, 4);
   assert.equal(snap.hold, 3);
   assert.equal(snap.holdFrozen, true);
   assert.equal(snap.holdUsed, true);
@@ -376,19 +377,37 @@ test('120 秒极速模式（Blitz）：加速动画、初始 3 能量、连击�
   assert.equal(g.endReason, 'timeout');
   assert.equal(g.timeLeftMs, 0);
 });
-test('重力反转不颠倒列内顺序，无匹配时原样返回', () => {
-  const g = make();
+test('重力反转不颠倒列内顺序，无匹配时原样返回，且全程（含顶部落回阶段）绝不误报越线警告', () => {
+  const events = [];
+  const g = new OrbiGame((n, v) => events.push([n, v]), 42, 'growth');
+  g.reset('aim', 'growth', 42);
   drop(g, 4, 1);
   drop(g, 4, 2);
+  drop(g, 2, 3);
   const before = g.board.slice();
   g.energy = 4;
+  events.length = 0;
   g.skill(2);
   assert.ok(g.up);
   assert.equal(g.energy, 0);
   assert.equal(g.skillsUsed, 1);
   assert.deepEqual(g.newBoard, compact(before, true, null, 9).result);
   assert.deepEqual([g.newBoard[4], g.newBoard[13]], [2, 1]);
-  settle(g);
+  // Step through every 16ms frame across rise, ceiling hover, and falling back to bottom:
+  // overflowing must NEVER flicker true, and no 'danger' event may ever fire!
+  let frames = 0;
+  while (g.phase !== 'aim' && frames++ < 400) {
+    assert.equal(
+      g.overflowing,
+      false,
+      `false overflow warning during gravity flip at phase=${g.phase}, up=${g.up}`,
+    );
+    assert.deepEqual(g.overCols(), []);
+    g.tick(16);
+  }
+  assert.equal(g.phase, 'aim');
+  assert.equal(g.overflowing, false);
+  assert.ok(!events.some(([n]) => n === 'danger'));
   assert.deepEqual(g.board, before);
   assert.equal(g.up, false);
 });
@@ -535,15 +554,16 @@ test('固定种子和相同操作产生同一棋盘，恢复后后续序列相�
   for (let i = 0; i < 200; i++) assert.equal(a.roll(), restored.roll());
   assert.notEqual(make(9).seed, make(10).seed);
 });
-test('v3 存档只接受对应 8 行尺寸且落稳的合法棋盘，拒绝旧版存档，恢复时不共享数组', () => {
+test('v4 存档只接受对应 8 行尺寸且落稳的合法棋盘（向后兼容 v3 非肉鸽），拒绝旧版存档，恢复时不共享数组', () => {
   const g = make(17, 'classic');
   assert.equal(g.cols, 8);
   drop(g, 4, 2);
   const s = g.snapshot();
-  assert.equal(s.version, 3);
+  assert.equal(s.version, 4);
   assert.equal(s.board.length, 64);
   assert.equal(g.restore({ ...s, version: 1 }), false);
   assert.equal(g.restore({ ...s, version: 2 }), false);
+  assert.ok(OrbiGame.valid({ ...s, version: 3 }));
   assert.equal(g.restore({ ...s, energy: 8 }), false);
   assert.equal(g.restore({ ...s, board: [0] }), false);
   assert.equal(g.restore({ ...s, board: empty(9) }), false);
@@ -763,9 +783,9 @@ test('今日挑战：按北京时间 00:00 切日，同日固定种子、采用 
   assert.equal(restored.daily, '2026-12-24');
   for (let i = 0; i < 50; i++) assert.equal(a.roll(), restored.roll());
 });
-test('成就系统：24 项成就完整定义、无重复发放、全部触发条件与进度追踪校验', () => {
-  assert.equal(OrbiAchievements.ACHIEVEMENTS.length, 24);
-  assert.equal(new Set(OrbiAchievements.ACHIEVEMENTS.map((a) => a.id)).size, 24);
+test('成就系统：30 项成就完整定义、无重复发放、全部触发条件与进度追踪校验', () => {
+  assert.equal(OrbiAchievements.ACHIEVEMENTS.length, 30);
+  assert.equal(new Set(OrbiAchievements.ACHIEVEMENTS.map((a) => a.id)).size, 30);
 
   const state = OrbiAchievements.normalize(null);
   const g = make(42, 'growth');
@@ -874,5 +894,303 @@ test('成就系统：24 项成就完整定义、无重复发放、全部触发�
   // Total cleared 500 progress
   OrbiAchievements.evaluate(state, 'wave', { removedCount: 490, direct: false }, g, 1021);
   assert.ok(state.unlocked.total_500);
-  assert.equal(Object.keys(state.unlocked).length, 24);
+
+  // Roguelike 6 achievements
+  const rg = make(77, 'rogue');
+  rg.rogue.cards.push('hold_slot');
+  assert.ok(OrbiAchievements.evaluate(state, 'cardPicked', 'hold_slot', rg, 1022).some((a) => a.id === 'rogue_start'));
+  rg.rogue.cards.push('pet_1', 'pet_2', 'energy_tank', 'aegis_shield');
+  const rIds1 = OrbiAchievements.evaluate(state, 'cardPicked', 'aegis_shield', rg, 1023).map((a) => a.id);
+  assert.ok(rIds1.includes('rogue_5cards') && rIds1.includes('rogue_synergy'));
+  assert.ok(OrbiAchievements.evaluate(state, 'shieldSave', null, rg, 1024).some((a) => a.id === 'rogue_shield'));
+  rg.rogue.won = true;
+  rg.points = 1005;
+  assert.ok(OrbiAchievements.evaluate(state, 'victory', null, rg, 1025).some((a) => a.id === 'rogue_win'));
+  rg.rogue.endless = true;
+  rg.points = 2010;
+  assert.ok(OrbiAchievements.evaluate(state, 'score', [], rg, 1026).some((a) => a.id === 'rogue_endless'));
+
+  assert.equal(Object.keys(state.unlocked).length, 30);
+});
+
+test('肉鸽模式：卡池 45 类完整、随机首发 5 伙伴、无自动升级、智能过滤与防能量上限死锁', () => {
+  assert.equal(OrbiRogue.STATIC_CARDS.length, 44); // + dynamic invite_<1..8> = 45 distinct card mechanics
+  assert.equal(new Set(OrbiRogue.STATIC_CARDS.map((c) => c.id)).size, 44);
+
+  const g = make(123, 'rogue');
+  assert.equal(g.cols, 9);
+  assert.equal(g.rogue.pool.length, 5);
+  assert.equal(new Set(g.rogue.pool).size, 5);
+  assert.equal(g.settings.hold, false);
+  assert.equal(g.settings.comboScore, false);
+  assert.equal(g.settings.wild, false);
+  assert.equal(g.settings.iceRate, 0);
+  assert.deepEqual(g.settings.costs, [3, 4, 7]);
+  assert.equal(g.settings.cap, 7);
+
+  // Different seeds produce varied starting 5-pet squads (not fixed 1..5).
+  const squads = new Set();
+  for (let s = 1; s <= 12; s++) squads.add(make(s, 'rogue').rogue.pool.join(','));
+  assert.ok(squads.size >= 4);
+
+  // Smart filtering: no ice cards when ice=0, no hold_warm without hold, pet cards only for active pool.
+  const cands = OrbiRogue.candidateList(g.rogue, g.settings.rogue);
+  assert.ok(!cands.some((c) => c.id === 'flame_ripple' || c.id === 'hold_warm' || c.id === 'pet_9'));
+  for (const c of cands) {
+    if (c.cat === 'pet' && c.pet <= 8) assert.ok(g.rogue.pool.includes(c.pet));
+    if (c.invitePet) assert.ok(!g.rogue.pool.includes(c.invitePet));
+  }
+
+  // Energy cap deadlock protection: stacking penalties + double_sweep can never make an enabled skill unpayable.
+  g.rogue.cards.push('slim_squad', 'spotlight', 'brittle_ice', 'pet_3', 'ice_museum', 'nimble_swap', 'double_sweep');
+  const m = g.settings.rogue;
+  assert.ok(m.cap >= 5);
+  for (const cost of m.costs) {
+    assert.ok(cost >= 1 && cost <= m.cap, `cost ${cost} exceeds cap ${m.cap}`);
+  }
+});
+
+test('肉鸽选牌节奏：20 分触发第 1 轮、第 3/6/9 轮为契约轮、重抽、v4 选牌存档防 S/L', () => {
+  const g = make(88, 'rogue');
+  const bot = rowStart(7, 9);
+  g.points = 18;
+  g.board.splice(bot, 3, g.rogue.pool[0], g.rogue.pool[0], g.rogue.pool[0]);
+  g.check();
+  g.settleAnimations();
+  assert.equal(g.phase, 'draft');
+  assert.equal(g.rogue.offer.length, 3);
+  assert.equal(g.rogue.offerIsContract, false);
+
+  // Snapshot during draft preserves exact offer; restore lands straight back in draft.
+  const snap = g.snapshot();
+  assert.equal(snap.version, 4);
+  assert.deepEqual(snap.rogue.offer, g.rogue.offer);
+  const restored = make(1, 'classic');
+  assert.ok(restored.restore(snap));
+  assert.equal(restored.phase, 'draft');
+  assert.deepEqual(restored.rogue.offer, g.rogue.offer);
+
+  // Reroll consumes 1 reroll and refreshes offer.
+  const prevOffer = g.rogue.offer.slice();
+  assert.equal(g.rerollDraft(), true);
+  assert.equal(g.rogue.rerolls, 1);
+  assert.notDeepEqual(g.rogue.offer, prevOffer);
+
+  // Choose first offered card -> returns to aim and advances threshold to 55.
+  const chosen = g.rogue.offer[0];
+  assert.equal(g.chooseCard(chosen), true);
+  assert.equal(g.phase, 'aim');
+  assert.equal(g.rogue.draftCount, 1);
+  assert.ok(g.rogue.cards.includes(chosen));
+
+  // Verify 3rd, 6th, 9th drafts (0-indexed 2, 5, 8) are contract rounds!
+  for (const roundIdx of [2, 5, 8]) {
+    assert.equal(OrbiRogue.isContractRound(roundIdx), true);
+    const rg = make(50 + roundIdx, 'rogue');
+    rg.rogue.draftCount = roundIdx;
+    const rolled = OrbiRogue.rollOffer(rg.rogue, () => rg.rand());
+    assert.equal(rolled.isContract, true);
+    for (const id of rolled.offer) {
+      assert.equal(OrbiRogue.getCard(id).contract, true);
+    }
+  }
+});
+
+test('肉鸽终末地角色应援牌：汤汤水龙卷削最高列、莱万汀熔火焚灭、庄方宜青霆剑、诀双形态、祀减费', () => {
+  const bot = rowStart(7, 9);
+
+  // 1) Tangtang (p4): removes topmost tile of the tallest/overflowing column!
+  const g4 = make(10, 'rogue');
+  g4.rogue.pool = [1, 2, 3, 4, 5];
+  g4.rogue.cards = ['pet_4'];
+  g4.rogue.nextDraftAt = 9999;
+  // Build an 8-high overflowing tower on col 8
+  for (let r = 0; r < ROWS; r++) g4.board[rowStart(r, 9) + 8] = (r % 2) + 1;
+  g4.board.splice(bot, 3, 4, 4, 4);
+  assert.equal(g4.overflowing, true);
+  g4.check();
+  settle(g4);
+  // Row 0 on col 8 was swept away by water tornado -> no longer overflowing!
+  assert.equal(g4.board[8], 0);
+  assert.equal(g4.overflowing, false);
+  assert.equal(g4.rogue.tornadoTriggered, 1);
+  assert.equal(g4.points, 3 + 3 + 1); // 3 base + 3 Tangtang bonus + 1 tornado tile
+
+  // 2) Laevatain (p3): 4 molten stacks explode for +10 pts, +2 energy, melt 2 ice!
+  const g3 = make(11, 'rogue');
+  g3.rogue.pool = [1, 2, 3, 4, 5];
+  g3.rogue.cards = ['pet_3'];
+  g3.rogue.nextDraftAt = 9999;
+  g3.board[bot + 6] = 1;
+  g3.frozen[bot + 6] = 1;
+  g3.board[bot + 7] = 2;
+  g3.frozen[bot + 7] = 1;
+  g3.board.splice(bot, 4, 3, 3, 3, 3);
+  g3.check();
+  settle(g3);
+  assert.equal(g3.rogue.molten, 0);
+  assert.equal(g3.points, 14); // 4 base + 10 molten burst
+  assert.equal(g3.energy, 3); // 1 wave + 2 molten
+  assert.equal(g3.frozen[bot + 6], 0);
+  assert.equal(g3.frozen[bot + 7], 0);
+
+  // 3) Zhuang Fangyi (p7) & Si (p1): build swords, discount next skill, burst swords on skill use!
+  const g7 = make(12, 'rogue');
+  g7.rogue.pool = [1, 2, 3, 6, 7];
+  g7.rogue.cards = ['pet_1', 'pet_7'];
+  g7.rogue.nextDraftAt = 9999;
+  assert.equal(g7.settings.cap, 9); // 7 + 2
+  g7.board.splice(bot, 3, 1, 1, 1);
+  g7.board.splice(bot + 4, 3, 7, 7, 7);
+  g7.check();
+  settle(g7);
+  assert.equal(g7.rogue.nextSkillDiscount, 1);
+  assert.equal(g7.rogue.swords, 1);
+  assert.equal(g7.settings.costs[0], 2); // swap discounted 3 -> 2
+  g7.energy = 5;
+  g7.board[bot] = 2;
+  g7.board[bot + 1] = 3;
+  const ptsBeforeSkill = g7.points;
+  g7.skill(2); // flip costs 5-1=4 (pet_7 adds +1 flip cost => 5, discounted by Si to 4!)
+  assert.equal(g7.energy, 1);
+  assert.equal(g7.rogue.nextSkillDiscount, 0);
+  assert.equal(g7.rogue.swords, 0);
+  assert.equal(g7.points, ptsBeforeSkill + 3); // 1 sword * 3 pts
+  settle(g7);
+
+  // 4) Jue (p6): dual stance (low energy => +1 energy, high energy => x1.8 score)
+  const g6 = make(13, 'rogue');
+  g6.rogue.pool = [1, 2, 3, 6, 7];
+  g6.rogue.cards = ['pet_6'];
+  g6.rogue.nextDraftAt = 9999;
+  g6.energy = 0;
+  g6.board.splice(bot, 3, 6, 6, 6);
+  g6.check();
+  settle(g6);
+  assert.equal(g6.energy, 2); // 1 base + 1 Will stance
+  assert.equal(g6.points, 3);
+  g6.energy = 5; // >= 7/2 => Intellect stance x1.8
+  g6.board.splice(bot, 3, 6, 6, 6);
+  g6.check();
+  settle(g6);
+  assert.equal(g6.points, 3 + Math.round(3 * 1.8));
+});
+
+test('肉鸽机制组合：暖手双槽、冰封换位、脆冰九宫格破冰、超导溢出、绝地双清、极简大师', () => {
+  const bot = rowStart(7, 9),
+    prev = rowStart(6, 9);
+
+  // Hold warm: 2 holds per turn + melts ice on stash
+  const gh = make(20, 'rogue');
+  gh.rogue.cards = ['hold_slot', 'hold_warm', 'ice_contract'];
+  gh.rogue.nextDraftAt = 9999;
+  gh.current = gh.rogue.pool[0];
+  gh.currentFrozen = true;
+  assert.equal(gh.holdPiece(), true);
+  assert.equal(gh.holdFrozen, false);
+  assert.equal(gh.iceBroken, 1);
+  assert.equal(gh.points, 3); // ice_contract +3 per ice break
+  assert.equal(gh.holdUsed, false); // 2nd hold still available
+  assert.equal(gh.holdPiece(), true);
+  assert.equal(gh.holdUsed, true);
+
+  // Nimble swap allows swapping frozen tiles and carries frozen flag
+  const gs = make(21, 'rogue');
+  gs.rogue.cards = ['nimble_swap'];
+  gs.rogue.nextDraftAt = 9999;
+  gs.energy = 2; // discounted 3->2
+  gs.board[bot] = 1;
+  gs.frozen[bot] = 1;
+  gs.board[bot + 1] = 2;
+  gs.skill(1);
+  gs.pick(bot);
+  gs.pick(bot + 1);
+  settle(gs);
+  assert.deepEqual([gs.board[bot], gs.frozen[bot], gs.board[bot + 1], gs.frozen[bot + 1]], [2, 0, 1, 1]);
+
+  // Brittle ice + 9-grid diagonal thaw + super_cap overflow to points
+  const gi = make(22, 'rogue');
+  gi.rogue.cards = ['ice_contract', 'flame_ripple', 'brittle_ice', 'super_cap'];
+  gi.rogue.nextDraftAt = 9999;
+  gi.energy = gi.settings.cap; // already full
+  gi.board.splice(bot, 3, 2, 2, 2);
+  gi.frozen[bot] = 1; // in-match frozen clears instantly with brittle_ice!
+  gi.board[prev + 3] = 5;
+  gi.frozen[prev + 3] = 1; // diagonal to bot+2 -> thawed by 9-grid flame_ripple!
+  gi.check();
+  settle(gi);
+  assert.equal(gi.board[bot], 0);
+  assert.equal(gi.frozen[prev + 3], 0);
+  assert.equal(gi.iceBroken, 2);
+  assert.ok(gi.points >= 3 + 2 * 4 + 5); // base + ice break score + overflow energy pts
+
+  // Double sweep clears 2 bottom rows + heat_sweep refunds 1 energy per 3 tiles
+  const gd = make(23, 'rogue');
+  gd.rogue.cards = ['double_sweep', 'heat_sweep'];
+  gd.rogue.nextDraftAt = 9999;
+  gd.energy = gd.settings.costs[2];
+  gd.board.splice(bot, 3, 1, 2, 3);
+  gd.board.splice(prev, 3, 4, 5, 1);
+  gd.skill(3);
+  settle(gd);
+  assert.equal(gd.board[bot], 0);
+  assert.equal(gd.board[prev], 0);
+  assert.equal(gd.energy, 2); // 6 cleared => +2 refund
+
+  // Minimalist disables all skills but enables hold, combo score, and x2.2 points
+  const gm = make(24, 'rogue');
+  gm.rogue.cards = ['minimalist'];
+  gm.rogue.nextDraftAt = 9999;
+  gm.energy = 7;
+  const ev = [];
+  gm.emit = (n) => ev.push(n);
+  gm.skill(1);
+  assert.ok(ev.includes('disabled'));
+  assert.equal(gm.settings.hold, true);
+  assert.equal(gm.settings.comboScore, true);
+  gm.board.splice(bot, 3, 1, 1, 1);
+  gm.check();
+  settle(gm);
+  assert.equal(gm.points, Math.round(3 * 2.2));
+});
+
+test('肉鸽应急护盾（名刀）红线保命重充 & 1000 分通关与无尽模式', () => {
+  const g = make(30, 'rogue');
+  const events = [];
+  g.emit = (n, v) => events.push([n, v]);
+  g.rogue.cards = ['aegis_shield'];
+  g.rogue.shield = 1;
+  g.rogue.nextDraftAt = 9999;
+
+  // Stack col 0 to row 0 (overflowing)
+  for (let r = 0; r < ROWS; r++) g.board[rowStart(r, 9)] = (r % 2) + 1;
+  g.overflowActive = true;
+  // Let red-line timer expire -> Aegis Shield triggers instead of Game Over!
+  g.tick(g.overflowLimit);
+  assert.ok(events.some(([n]) => n === 'shieldSave'));
+  assert.equal(g.rogue.shield, 0);
+  settle(g);
+  assert.equal(g.phase, 'aim');
+  assert.equal(g.overflowing, false);
+
+  // Reach 1000 points -> triggers Victory phase!
+  g.points = 998;
+  g.board.splice(rowStart(7, 9), 3, 2, 2, 2);
+  g.check();
+  g.settleAnimations();
+  assert.equal(g.phase, 'victory');
+  assert.equal(g.rogue.won, true);
+
+  // Option 1: continueEndless enters endless mode with immediate blessing draft.
+  const copyEnd = make(1, 'classic');
+  assert.ok(copyEnd.restore(g.snapshot()));
+  assert.equal(copyEnd.phase, 'victory');
+  assert.equal(copyEnd.continueEndless(), true);
+  assert.equal(copyEnd.rogue.endless, true);
+  assert.equal(copyEnd.phase, 'draft');
+
+  // Option 2: finishRogueVictory concludes run with victory endReason.
+  assert.equal(g.finishRogueVictory(), true);
+  assert.equal(g.phase, 'over');
+  assert.equal(g.endReason, 'victory');
 });

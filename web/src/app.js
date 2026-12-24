@@ -17,25 +17,29 @@ const pets = [
     return img;
   }),
 ];
-const ALL_MODES = ['growth', 'daily', 'blitz', 'classic'];
+const ALL_MODES = ['growth', 'rogue', 'daily', 'blitz', 'classic'];
 const modeName = (m, daily = '') =>
   m === 'classic'
     ? '经典模式'
-    : m === 'blitz'
-      ? '极速 120s'
-      : m === 'daily'
-        ? daily
-          ? '今日挑战 ' + daily.slice(5)
-          : '今日挑战'
-        : '挑战模式';
+    : m === 'rogue'
+      ? '肉鸽构筑'
+      : m === 'blitz'
+        ? '极速 120s'
+        : m === 'daily'
+          ? daily
+            ? '今日挑战 ' + daily.slice(5)
+            : '今日挑战'
+          : '挑战模式';
 const shortModeLabel = (m) =>
   m === 'classic'
     ? '经典最高'
-    : m === 'blitz'
-      ? '极速最高'
-      : m === 'daily'
-        ? '今日最高'
-        : '挑战最高';
+    : m === 'rogue'
+      ? '肉鸽最高'
+      : m === 'blitz'
+        ? '极速最高'
+        : m === 'daily'
+          ? '今日最高'
+          : '挑战最高';
 const petNames = ['', '祀', '洛茜', '莱万汀', '汤汤', '伊冯', '诀', '庄方宜', '提弗洛斯', '管理员'];
 const backgrounds = [
   { id: 'christmas', name: '圣诞夜', mood: '飘雪', src: './assets/bg-christmas.webp' },
@@ -81,12 +85,13 @@ records = records
       r.date < 8640000000000000 &&
       ALL_MODES.includes(r.mode),
   )
-  .slice(0, 40);
+  .slice(0, 50);
 
 const legacyBest = Math.max(0, Number(read('best', 0)) || 0);
 const storedBests = readJSON('bests');
 let bests = {
   growth: Math.max(0, Number(storedBests?.growth) || 0),
+  rogue: Math.max(0, Number(storedBests?.rogue) || 0),
   daily: Math.max(0, Number(storedBests?.daily) || 0),
   blitz: Math.max(0, Number(storedBests?.blitz) || 0),
   classic: Math.max(0, Number(storedBests?.classic) || 0),
@@ -94,7 +99,7 @@ let bests = {
 for (const r of records) {
   if (r.points > bests[r.mode]) bests[r.mode] = r.points;
 }
-if (legacyBest > Math.max(bests.growth, bests.daily, bests.blitz, bests.classic)) {
+if (legacyBest > Math.max(bests.growth, bests.rogue, bests.daily, bests.blitz, bests.classic)) {
   bests.growth = legacyBest;
 }
 const modeBest = (m) => bests[m] || 0;
@@ -243,14 +248,14 @@ function forget() {
   save('checkpoint', null);
 }
 function trimRecords(list) {
-  const buckets = { growth: [], daily: [], blitz: [], classic: [] };
+  const buckets = { growth: [], rogue: [], daily: [], blitz: [], classic: [] };
   const sorted = list
     .slice()
     .sort((a, b) => b.points - a.points || b.highest - a.highest || b.date - a.date);
   for (const r of sorted) {
     if (buckets[r.mode] && buckets[r.mode].length < 10) buckets[r.mode].push(r);
   }
-  return [...buckets.growth, ...buckets.daily, ...buckets.blitz, ...buckets.classic].sort(
+  return [...buckets.growth, ...buckets.rogue, ...buckets.daily, ...buckets.blitz, ...buckets.classic].sort(
     (a, b) => b.points - a.points || b.highest - a.highest || b.date - a.date,
   );
 }
@@ -267,6 +272,7 @@ function finish() {
     wildCleared,
     holdsUsed,
     blitzAddedMs,
+    rogue,
   } = g;
   finalRecord = {
     points,
@@ -279,6 +285,14 @@ function finish() {
     ...(wildCleared ? { wildCleared } : {}),
     ...(holdsUsed ? { holdsUsed } : {}),
     ...(blitzAddedMs ? { blitzAddedMs } : {}),
+    ...(rogue
+      ? {
+          rogueCards: rogue.cards.length,
+          rogueWon: !!rogue.won,
+          roguePool: rogue.pool.slice(),
+          rogueWild: !!g.settings.wild,
+        }
+      : {}),
     date: Date.now(),
   };
   records.unshift(finalRecord);
@@ -291,6 +305,7 @@ function renderModeBestBar() {
   bar.replaceChildren();
   for (const [m, label] of [
     ['growth', '挑战'],
+    ['rogue', '肉鸽'],
     ['daily', '今日'],
     ['blitz', '极速'],
     ['classic', '经典'],
@@ -335,6 +350,8 @@ function showRecords() {
         : modeName(r.mode, r.daily) + ' · ' + day(r.date);
     const detail = document.createElement('small');
     const extras = [];
+    if (r.rogueWon) extras.push('🏆 通关');
+    if (r.rogueCards) extras.push(r.rogueCards + ' 张卡');
     if (r.blitzAddedMs) extras.push('加时 +' + Math.round(r.blitzAddedMs / 1000) + 's');
     if (r.iceBroken) extras.push('破冰 ' + r.iceBroken);
     if (r.skillsUsed) extras.push('技能 ' + r.skillsUsed);
@@ -371,13 +388,19 @@ function formatBlitzClock(ms) {
 }
 function updateDailyMeta() {
   const el = $('dailyMeta');
-  const show = g && g.phase === 'menu' && !checkpoint && (selected === 'daily' || selected === 'blitz');
+  const show =
+    g &&
+    g.phase === 'menu' &&
+    !checkpoint &&
+    (selected === 'daily' || selected === 'blitz' || selected === 'rogue');
   el.hidden = !show;
   if (!show) return;
   el.textContent =
     selected === 'daily'
       ? formatDailyCountdown()
-      : '限时 120 秒 · 1.4× 加速 · 2/3/4+ 连击奖励 +2s/+4s/+6s';
+      : selected === 'rogue'
+        ? '随机 5 伙伴开局 · 45 张构筑卡牌 · 1000 分通关解锁无尽'
+        : '限时 120 秒 · 1.4× 加速 · 2/3/4+ 连击奖励 +2s/+4s/+6s';
 }
 function menuState() {
   $('saved').hidden = $('fresh').hidden = !checkpoint;
@@ -386,9 +409,11 @@ function menuState() {
     ? '继续游戏'
     : selected === 'daily'
       ? '开始今日挑战'
-      : selected === 'blitz'
-        ? '开始极速 120s'
-        : '开始游戏';
+      : selected === 'rogue'
+        ? '开始肉鸽构筑'
+        : selected === 'blitz'
+          ? '开始极速 120s'
+          : '开始游戏';
   $('saved').textContent = checkpoint
     ? modeName(checkpoint.mode, checkpoint.daily) +
       '　' +
@@ -396,7 +421,11 @@ function menuState() {
       ' 分 · 投放 ' +
       checkpoint.drops +
       ' 次' +
-      (checkpoint.mode === 'blitz' ? ' · 剩 ' + formatBlitzClock(checkpoint.timeLeftMs) : '')
+      (checkpoint.mode === 'blitz'
+        ? ' · 剩 ' + formatBlitzClock(checkpoint.timeLeftMs)
+        : checkpoint.mode === 'rogue' && checkpoint.rogue
+          ? ' · ' + checkpoint.rogue.cards.length + ' 张卡'
+          : '')
     : '';
   document
     .querySelectorAll('[data-mode]')
@@ -438,7 +467,7 @@ for (let i = 0; i < 44; i++) {
     's';
   $('stars').append(star);
 }
-for (let i = 0; i < 10; i++) $('meter').append(document.createElement('i'));
+for (let i = 0; i < 16; i++) $('meter').append(document.createElement('i'));
 const skills = Array.from(document.querySelectorAll('.skill'));
 function triggerShake(amp = 5, dur = 180) {
   if (reduced.matches) return;
@@ -526,7 +555,7 @@ function updateBest(celebrate = true) {
   const stored = readJSON('bests');
   if (stored && Number(stored[m]) > bests[m]) bests[m] = Number(stored[m]);
   if (g.points > bests[m]) bests[m] = g.points;
-  const globalMax = Math.max(bests.growth, bests.daily, bests.blitz, bests.classic);
+  const globalMax = Math.max(bests.growth, bests.rogue, bests.daily, bests.blitz, bests.classic);
   save('bests', JSON.stringify(bests));
   if (globalMax > 0) save('best', globalMax);
   syncBestHeader();
@@ -548,17 +577,278 @@ function syncBlitzBar() {
   $('blitzTime').textContent = formatBlitzClock(g.timeLeftMs);
   bar.classList.toggle('urgent', g.timeLeftMs <= 10000 && g.phase !== 'over');
 }
+function syncRogueBar() {
+  const isRogue = g.phase !== 'menu' && g.mode === 'rogue' && !!g.rogue;
+  const bar = $('rogueBar');
+  bar.hidden = !isRogue;
+  if (!isRogue) return;
+  const r = g.rogue;
+  const m = g.settings.rogue;
+  const goalEl = $('rogueGoal');
+  const nextContract = OrbiRogue.isContractRound(r.draftCount);
+  if (!r.won && r.nextDraftAt >= OrbiRogue.ROGUE_WIN_SCORE) {
+    const left = Math.max(0, OrbiRogue.ROGUE_WIN_SCORE - g.points);
+    goalEl.textContent = '🏆 距通关还差 ' + left + ' 分';
+    goalEl.classList.remove('contract-next');
+  } else {
+    const left = Math.max(0, r.nextDraftAt - g.points);
+    goalEl.textContent = r.endless
+      ? '🌠 无尽 · 距选牌 ' + left + ' 分'
+      : '第 ' +
+        (r.draftCount + 1) +
+        ' 轮 · 距' +
+        (nextContract ? '⚡契约 ' : '选牌 ') +
+        left +
+        ' 分';
+    goalEl.classList.toggle('contract-next', !r.endless && nextContract);
+  }
+  const squadEl = $('rogueSquad');
+  const squadKey = r.pool.join(',') + '|' + (m.spotlightPet || 0) + '|' + (m.wild ? 1 : 0);
+  if (squadEl.dataset.key !== squadKey) {
+    squadEl.dataset.key = squadKey;
+    squadEl.replaceChildren();
+    for (const p of r.pool) {
+      const img = document.createElement('img');
+      img.src = pets[p].src;
+      img.alt = petNames[p];
+      img.title = petNames[p] + (m.spotlightPet === p ? '（焦点 +2分）' : '');
+      if (m.spotlightPet === p) img.classList.add('spot');
+      squadEl.append(img);
+    }
+    if (m.wild) {
+      const img = document.createElement('img');
+      img.src = pets[9].src;
+      img.alt = '管理员';
+      img.title = '金色百搭 · 管理员';
+      img.classList.add('wild-pet');
+      squadEl.append(img);
+    }
+  }
+  const buffsEl = $('rogueBuffs');
+  const chips = [];
+  if (r.shield > 0) chips.push('🛡️ 护盾');
+  if (r.freeSkill) chips.push('🔗 免费技能');
+  else if (r.nextSkillDiscount > 0) chips.push('🖌 下次-1⚡');
+  if (m.pet3) chips.push('🔥 熔火 ' + r.molten + '/4');
+  if (m.pet7 && r.swords > 0) chips.push('⚡ 青霆 ' + r.swords + '/9');
+  if (m.freeChain && !r.freeSkill && r.comboChainCount > 0)
+    chips.push('🔗 ' + r.comboChainCount + '/3');
+  buffsEl.hidden = !chips.length;
+  const buffKey = chips.join('|');
+  if (buffsEl.dataset.key !== buffKey) {
+    buffsEl.dataset.key = buffKey;
+    buffsEl.replaceChildren();
+    for (const txt of chips) {
+      const sp = document.createElement('span');
+      sp.textContent = txt;
+      buffsEl.append(sp);
+    }
+  }
+  $('deckCount').textContent = String(r.cards.length);
+}
+function cardArtNode(card) {
+  const art = document.createElement('div');
+  art.className = 'draftArt';
+  if (card.pet) {
+    const img = document.createElement('img');
+    img.src = pets[card.pet].src;
+    img.alt = petNames[card.pet];
+    art.append(img);
+  } else {
+    art.textContent = card.icon || '✨';
+  }
+  return art;
+}
+function renderDraft(meta = null) {
+  if (!g.rogue || !g.rogue.offer) return;
+  const r = g.rogue;
+  const round = meta?.round || r.draftCount + 1;
+  const isContract = !!r.offerIsContract;
+  const isBlessing = !!meta?.blessing;
+  const banner = $('draftBanner');
+  banner.className = 'draftBanner' + (isContract ? ' contract' : isBlessing ? ' blessing' : '');
+  banner.textContent = isBlessing
+    ? '🏆 无尽赐福 · 挑一张强力卡牌开启无尽冲分！'
+    : isContract
+      ? '⚡ 第 ' + round + ' 轮 · 契约抉择！接受棋盘挑战，换取流派核心红利'
+      : '✨ 第 ' + round + ' 轮构筑 · 从下方选择 1 张卡牌加入本局卡组';
+
+  const boxEl = $('draftCards');
+  boxEl.replaceChildren();
+  const rarityLabel = { common: '普通', rare: '稀有', legendary: '传说' };
+  for (const id of r.offer) {
+    const card = OrbiRogue.getCard(id);
+    if (!card) continue;
+    const owned = OrbiRogue.cardCount(r.cards, id);
+    const btn = document.createElement('button');
+    btn.className =
+      'draftCard rarity-' + card.rarity + (card.contract ? ' is-contract' : '');
+    const head = document.createElement('div');
+    head.className = 'draftCardHead';
+    const titleBox = document.createElement('div');
+    titleBox.className = 'draftTitleBox';
+    const name = document.createElement('strong');
+    name.textContent = card.name + (owned > 0 ? ' Lv.' + (owned + 1) : '');
+    const tags = document.createElement('div');
+    tags.className = 'draftTags';
+    const rTag = document.createElement('span');
+    rTag.className = 'draftTag r-' + card.rarity;
+    rTag.textContent = rarityLabel[card.rarity] || '普通';
+    tags.append(rTag);
+    if (card.contract) {
+      const cTag = document.createElement('span');
+      cTag.className = 'draftTag r-contract';
+      cTag.textContent = '⚡ 契约';
+      tags.append(cTag);
+    }
+    if (card.pet && !card.invitePet) {
+      const pTag = document.createElement('span');
+      pTag.className = 'draftTag';
+      pTag.textContent = '专属应援';
+      tags.append(pTag);
+    }
+    titleBox.append(name, tags);
+    head.append(cardArtNode(card), titleBox);
+
+    const ben = document.createElement('div');
+    ben.className = 'draftBenefit';
+    ben.textContent = '＋ ' + card.benefit;
+
+    btn.append(head, ben);
+    if (card.cost) {
+      const cst = document.createElement('div');
+      cst.className = 'draftCost';
+      cst.textContent = '⚠ 代价：' + card.cost;
+      btn.append(cst);
+    } else {
+      const ok = document.createElement('div');
+      ok.className = 'draftNoCost';
+      ok.textContent = '✓ 无负面代价';
+      btn.append(ok);
+    }
+    btn.onclick = () => {
+      awaken();
+      g.chooseCard(id);
+    };
+    boxEl.append(btn);
+  }
+  const rerollBtn = $('rerollBtn');
+  rerollBtn.textContent = '🔄 重抽（剩 ' + r.rerolls + ' 次）';
+  rerollBtn.disabled = r.rerolls <= 0;
+  $('draftDeckBtn').textContent = '查看当前卡组 (' + r.cards.length + ')';
+}
+function renderDeck() {
+  if (!g.rogue) return;
+  const r = g.rogue;
+  const m = g.settings.rogue;
+  const squad = $('deckSquad');
+  squad.replaceChildren();
+  for (const p of r.pool) {
+    const cell = document.createElement('div');
+    cell.className = 'member' + (m.spotlightPet === p ? ' spot' : '');
+    const img = document.createElement('img');
+    img.src = pets[p].src;
+    img.alt = petNames[p];
+    const lbl = document.createElement('span');
+    lbl.textContent = petNames[p] + (m.spotlightPet === p ? '★' : '');
+    cell.append(img, lbl);
+    squad.append(cell);
+  }
+  if (m.wild) {
+    const cell = document.createElement('div');
+    cell.className = 'member wild';
+    const img = document.createElement('img');
+    img.src = pets[9].src;
+    img.alt = '管理员';
+    const lbl = document.createElement('span');
+    lbl.textContent = '管理员★';
+    cell.append(img, lbl);
+    squad.append(cell);
+  }
+
+  const sum = $('deckSummary');
+  sum.replaceChildren();
+  for (const txt of OrbiRogue.describeActiveSummary(r)) {
+    const sp = document.createElement('span');
+    sp.textContent = txt;
+    sum.append(sp);
+  }
+
+  const counters = $('deckCounters');
+  counters.replaceChildren();
+  const cList = [];
+  if (r.shield > 0) cList.push('🛡️ 应急护盾就绪');
+  if (r.freeSkill) cList.push('🔗 下次技能免费');
+  if (r.nextSkillDiscount > 0) cList.push('🖌 下次技能 -1⚡');
+  if (m.pet3) cList.push('🔥 熔火 ' + r.molten + '/4');
+  if (m.pet7) cList.push('⚡ 青霆剑 ' + r.swords + '/9');
+  if (m.pet2) cList.push('🐺 洛茜计数 ' + r.rossiCount + '/6');
+  if (m.thermalRec) cList.push('♨️ 热能上限 +' + r.thermalCapGain + '/4');
+  if (m.skillTempo) cList.push('🎵 节拍上限 +' + r.tempoCapGain + '/3');
+  if (r.tornadoTriggered > 0) cList.push('🌀 水龙卷已卷走 ' + r.tornadoTriggered + ' 只');
+  counters.hidden = !cList.length;
+  for (const txt of cList) {
+    const sp = document.createElement('span');
+    sp.textContent = txt;
+    counters.append(sp);
+  }
+
+  const list = $('deckList');
+  list.replaceChildren();
+  if (!r.cards.length) {
+    const empty = document.createElement('p');
+    empty.textContent = '还没有选择卡牌，达到 20 分即可开启第 1 轮构筑！';
+    list.append(empty);
+    return;
+  }
+  const seen = new Map();
+  for (const id of r.cards) seen.set(id, (seen.get(id) || 0) + 1);
+  for (const [id, count] of seen.entries()) {
+    const card = OrbiRogue.getCard(id);
+    if (!card) continue;
+    const row = document.createElement('div');
+    row.className = 'deckItem rarity-' + card.rarity;
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const title = document.createElement('strong');
+    title.textContent = card.name + (count > 1 ? ' ×' + count : '');
+    const p = document.createElement('p');
+    p.textContent = card.benefit;
+    meta.append(title, p);
+    if (card.cost) {
+      const c = document.createElement('p');
+      c.className = 'costNote';
+      c.textContent = '代价：' + card.cost;
+      meta.append(c);
+    }
+    row.append(cardArtNode(card), meta);
+    list.append(row);
+  }
+}
+function renderVictory() {
+  $('victoryScore').textContent = digits(g.points);
+  const parts = [
+    '构筑卡牌 ' + (g.rogue?.cards.length || 0) + ' 张',
+    '最高 ' + g.highest + ' 连击',
+    '投放 ' + g.drops + ' 次',
+  ];
+  $('victoryInfo').textContent = parts.join(' · ');
+}
 function sync() {
   $('home').hidden = g.phase !== 'menu';
   $('game').hidden = g.phase === 'menu';
   $('pauseBtn').hidden = g.phase === 'menu' || g.phase === 'over';
   syncBestHeader();
   $('score').textContent = digits(g.points);
-  const { cap, costs, level, hold, timed, milestones: msList, iceStart, iceHigh } = g.settings;
+  const { cap, costs, level, hold, timed, milestones: msList, iceStart, iceHigh, disabledSkills } =
+    g.settings;
+  const isRogue = g.phase !== 'menu' && g.mode === 'rogue' && !!g.rogue;
   const arena = document.querySelector('.arena');
   arena.classList.toggle('no-hold', !hold);
   arena.classList.toggle('is-blitz', timed);
+  arena.classList.toggle('is-rogue', isRogue);
   $('game').classList.toggle('is-blitz', timed);
+  $('game').classList.toggle('is-rogue', isRogue);
   if (arena.style.getPropertyValue('--cols') !== String(g.cols)) {
     arena.style.setProperty('--cols', String(g.cols));
     board.setAttribute(
@@ -587,8 +877,9 @@ function sync() {
   }
 
   syncBlitzBar();
+  syncRogueBar();
   const badge = $('milestone');
-  badge.hidden = g.mode === 'classic' || timed || g.points >= iceHigh;
+  badge.hidden = g.mode === 'classic' || g.mode === 'rogue' || timed || g.points >= iceHigh;
   if (!badge.hidden) {
     const image = badge.querySelector('img');
     if (level < 4) {
@@ -609,6 +900,7 @@ function sync() {
   if (g.phase === 'menu') menuState();
   $('power').textContent = g.energy + ' / ' + cap;
   $('score').classList.toggle('long', g.points >= 10000);
+  $('meter').classList.toggle('mega', cap > 10);
   [...$('meter').children].forEach((p, i) => (p.hidden = i >= cap));
   [...$('meter').children].forEach((p, i) => p.classList.toggle('on', i < g.energy));
   if ($('next').src !== pets[g.next].src) $('next').src = pets[g.next].src;
@@ -616,19 +908,27 @@ function sync() {
   $('next').alt = (g.nextFrozen ? '下一只（冰封）：' : '下一只：') + petNames[g.next];
   for (let i = 0; i < 3; i++) {
     const b = skills[i],
-      active = g.phase === 'pick' && i === 0;
-    b.querySelector('.cost').textContent = String(costs[i]);
-    const avail = g.energy >= costs[i] && (g.phase === 'aim' || active);
+      active = g.phase === 'pick' && i === 0,
+      dis = !!(disabledSkills && disabledSkills[i]),
+      isFree = !dis && !!(g.rogue && g.rogue.freeSkill);
+    b.querySelector('.cost').textContent = dis ? '禁' : String(costs[i]);
+    const avail = !dis && g.energy >= costs[i] && (g.phase === 'aim' || active);
     b.classList.toggle('available', avail);
     b.classList.toggle('active', active);
+    b.classList.toggle('free', isFree && avail);
+    b.classList.toggle('disabled-skill', dis);
     b.setAttribute('aria-pressed', String(active));
-    if (!i) b.querySelector('span').textContent = active ? '取消' : '换位';
+    if (i === 0) b.querySelector('span').textContent = active ? '取消' : '换位';
+    if (i === 2)
+      b.querySelector('span').textContent =
+        g.settings.rogue?.clearRowsCount === 2 ? '清底两行' : '清底行';
   }
   hint();
 }
 function hint() {
   const full = g.phase === 'aim' && !!g.board[g.col];
-  const frozenCursor = g.phase === 'pick' && !!g.frozen[g.cursor];
+  const allowFrozenSwap = !!g.settings.rogue?.swapFrozenAllowed;
+  const frozenCursor = g.phase === 'pick' && !!g.frozen[g.cursor] && !allowFrozenSwap;
   const preview = g.phase === 'aim' && !full ? g.previewDrop(g.col) : null;
   const willOverLine = !!(preview && preview.overLine && !preview.matches.length);
   const willMatch = !!(preview && preview.matches.length);
@@ -787,16 +1087,64 @@ function event(name, val) {
       comboTimer = time + 1260;
     }
     if (!reduced.matches) for (const i of val) burst(i, 6, true, !g.direct && !!g.frozen[i]);
+  } else if (name === 'draft') {
+    bufferedDropUntil = 0;
+    saveCheckpoint();
+    sound('draft');
+    showDialog('draft', val);
+  } else if (name === 'cardPicked') {
+    sound('cardPick');
+    checkAchievements('cardPicked', val);
+    saveCheckpoint();
+    if (g.phase === 'aim' && modal.open && dialogType === 'draft') hideAll();
+  } else if (name === 'reroll') {
+    sound('tap');
+    saveCheckpoint();
+  } else if (name === 'victory') {
+    bufferedDropUntil = 0;
+    updateBest(true);
+    saveCheckpoint();
+    sound('victory');
+    checkAchievements('victory', null);
+    showDialog('victory');
+  } else if (name === 'endless') {
+    sound('unlock');
+    toast('🌠 进入无尽模式！先领取一份赐福卡牌', 0, 1800);
+  } else if (name === 'shieldSave') {
+    sound('shield');
+    triggerShake(10, 320);
+    toast('🛡️ 应急护盾发动！清空底行绝境保命！', 0, 2200);
+    checkAchievements('shieldSave', null);
+  } else if (name === 'tornado') {
+    sound('tornado');
+    burst(val, 16, false, true);
+    fly.push({
+      x: (val % g.cols) + 0.5,
+      y: Math.floor(val / g.cols) + 1.5,
+      t: time,
+      text: '🌀 +1',
+      isTime: true,
+    });
+  } else if (name === 'rogueProc' && val) {
+    fly.push({
+      x: g.cols / 2,
+      y: 2.4,
+      t: time,
+      text: val.text,
+      isProc: true,
+    });
   } else if (name === 'score') {
     updateBest(true);
     for (const i of val) burst(i, 14, false);
-    for (const group of g.groups) {
+    for (const [idx, group] of g.groups.entries()) {
       const x = group.reduce((total, i) => total + (i % g.cols) + 0.5, 0) / group.length;
+      const actualTotal = g.groupScores && g.groupScores[idx] ? g.groupScores[idx] : group.length + g.lastWaveBonus;
       fly.push({
         x,
         y: Math.floor(group[0] / g.cols) + 1.5,
         t: time,
         pts: group.length,
+        totalPts: actualTotal,
         bonus: g.lastWaveBonus,
         combo: g.combo,
       });
@@ -811,31 +1159,33 @@ function event(name, val) {
     finish();
     checkAchievements('over', val);
     duckBgm(1300);
-    sound('over');
+    sound(val === 'victory' ? 'victory' : 'over');
     triggerShake(9, 300);
     showDialog('over');
   } else if (name === 'first') sound('tap');
   else if (name === 'unpick') sound('unpick');
   else if (['drop', 'flip', 'swap'].includes(name)) sound(name);
-  else if (['few', 'vacant', 'same', 'empty', 'short', 'frozen', 'full'].includes(name)) {
+  else if (['few', 'vacant', 'same', 'empty', 'short', 'frozen', 'full', 'disabled', 'noReroll'].includes(name)) {
     sound('bad');
     if (name === 'full') triggerShake(4, 140);
     toast(
       {
-        few: '棋盘上至少需要两只未冰封的山团团',
+        few: '棋盘上至少需要两只可换位的山团团',
         vacant: '请选择有山团团的格子',
         same: '请选择另一只山团团',
         empty: '底行还没有山团团',
         short: '还差 ' + val + ' 点能量',
         frozen: '冰封山团团无法换位',
         full: '该列已满 8 只！请移至其他列或使用技能自救',
+        disabled: '极简大师生效中：主动技能已禁用',
+        noReroll: '本局免费重抽次数已用完',
       }[name],
     );
   }
   sync();
 }
 g = new OrbiGame(event);
-function showDialog(which) {
+function showDialog(which, meta = null) {
   drag = null;
   swapDrag = null;
   bufferedDropUntil = 0;
@@ -844,15 +1194,19 @@ function showDialog(which) {
   dialogType = which;
   copyEpoch++;
   clearTimeout(copyTimer);
+  modal.classList.toggle('wide', which === 'draft');
   if (which === 'history') {
     if (!backTo) historyTab = activeMode();
     showRecords();
   }
   if (which === 'ach') renderAchievements();
   if (which === 'theme') renderThemeGrid();
+  if (which === 'draft') renderDraft(meta);
+  if (which === 'deck') renderDeck();
+  if (which === 'victory') renderVictory();
   if (which === 'pause')
     $('quit').textContent =
-      g.drops || g.holdsUsed
+      g.drops || g.holdsUsed || (g.rogue && g.rogue.cards.length)
         ? persistent
           ? '保存并返回主菜单'
           : '返回主菜单（临时存档）'
@@ -861,22 +1215,46 @@ function showDialog(which) {
     history: '本机战绩',
     ach: '成就图鉴',
     theme: '选择主题背景',
+    draft: g.rogue?.offerIsContract ? '⚡ 契约抉择' : '选择构筑卡牌',
+    deck: '本局卡组与词条',
+    victory: '肉鸽通关！',
     fresh: '开始新对局？',
     help: '玩法说明',
     share: '分享游戏',
-    over: g.points > initial ? '刷新纪录！' : '本局结束',
+    over:
+      g.endReason === 'victory'
+        ? '🏆 肉鸽通关！'
+        : g.points > initial
+          ? '刷新纪录！'
+          : '本局结束',
     pause: '暂停一下',
   }[which];
-  $('close').hidden = which === 'over';
-  for (const id of ['help', 'share', 'over', 'pause', 'history', 'ach', 'fresh', 'theme'])
+  $('close').hidden = ['over', 'draft', 'victory'].includes(which);
+  for (const id of [
+    'help',
+    'share',
+    'over',
+    'pause',
+    'history',
+    'ach',
+    'fresh',
+    'theme',
+    'draft',
+    'deck',
+    'victory',
+  ])
     $(id + 'Panel').hidden = which !== id;
   if (which === 'over') {
     $('resultText').textContent =
-      g.endReason === 'timeout'
-        ? 'TIME UP · 120 秒极速冲分结束！'
-        : 'OVERFLOW · 越过红线超时啦！';
+      g.endReason === 'victory'
+        ? 'VICTORY · 突破 1000 分圆满通关！'
+        : g.endReason === 'timeout'
+          ? 'TIME UP · 120 秒极速冲分结束！'
+          : 'OVERFLOW · 越过红线超时啦！';
     $('dropLine').textContent = modeName(g.mode, g.daily) + ' · 共投放 ' + g.drops + ' 次';
     const statParts = [];
+    if (g.rogue) statParts.push('构筑 ' + g.rogue.cards.length + ' 张卡');
+    if (g.rogue?.tornadoTriggered) statParts.push('水龙卷 ' + g.rogue.tornadoTriggered + ' 次');
     if (g.blitzAddedMs) statParts.push('加时 +' + Math.round(g.blitzAddedMs / 1000) + 's');
     if (g.skillsUsed) statParts.push('技能 ' + g.skillsUsed + ' 次');
     if (g.holdsUsed) statParts.push('暂存 ' + g.holdsUsed + ' 次');
@@ -901,22 +1279,24 @@ function showDialog(which) {
   }
   if (!modal.open) modal.showModal();
   modal.scrollTop = 0;
-  $(
-    {
-      history: 'historyDone',
-      ach: 'achDone',
-      theme: 'themeDone',
-      fresh: 'cancelNew',
-      pause: 'resume',
-      help: 'done',
-      share: 'copy',
-      over: 'again',
-    }[which],
-  ).focus({ preventScroll: true });
+  const focusTarget = {
+    history: 'historyDone',
+    ach: 'achDone',
+    theme: 'themeDone',
+    deck: 'deckDone',
+    victory: 'goEndless',
+    fresh: 'cancelNew',
+    pause: 'resume',
+    help: 'done',
+    share: 'copy',
+    over: 'again',
+  }[which];
+  if (focusTarget) $(focusTarget).focus({ preventScroll: true });
 }
 function hideAll() {
   copyEpoch++;
   clearTimeout(copyTimer);
+  modal.classList.remove('wide');
   modal.close();
   dialogType = '';
   backTo = '';
@@ -932,6 +1312,7 @@ function closeDialog() {
     backTo = '';
     return;
   }
+  if (dialogType === 'draft' || dialogType === 'victory') return;
   if (dialogType === 'over') home();
   else hideAll();
 }
@@ -953,7 +1334,7 @@ function launch() {
   else start(selected);
 }
 function home() {
-  if (g.phase !== 'over' && (g.drops || g.holdsUsed)) {
+  if (g.phase !== 'over' && (g.drops || g.holdsUsed || (g.rogue && g.rogue.cards.length))) {
     if (g.duration) g.settleAnimations();
     saveCheckpoint();
   }
@@ -1003,9 +1384,27 @@ $('achBtn').onclick = () => {
 };
 $('historyDone').onclick =
   $('achDone').onclick =
+  $('deckDone').onclick =
   $('cancelNew').onclick =
   $('themeDone').onclick =
     closeDialog;
+$('deckBtn').onclick = $('draftDeckBtn').onclick = () => {
+  awaken();
+  sound('tap');
+  showDialog('deck');
+};
+$('rerollBtn').onclick = () => {
+  awaken();
+  g.rerollDraft();
+};
+$('goEndless').onclick = () => {
+  awaken();
+  g.continueEndless();
+};
+$('finishVictory').onclick = () => {
+  awaken();
+  g.finishRogueVictory();
+};
 document.querySelectorAll('#historyTabs button').forEach(
   (btn) =>
     (btn.onclick = () => {
@@ -1030,6 +1429,7 @@ $('holdBtn').onclick = () => {
 };
 $('fresh').onclick = () => showDialog('fresh');
 $('newGrowth').onclick = () => start('growth');
+$('newRogue').onclick = () => start('rogue');
 $('newDaily').onclick = () => start('daily');
 $('newBlitz').onclick = () => start('blitz');
 $('newClassic').onclick = () => start('classic');
@@ -1075,7 +1475,12 @@ modal.oncancel = (e) => {
   closeDialog();
 };
 modal.onclick = (e) => {
-  if (e.target === modal && dialogType !== 'over' && !inside(modal, e)) closeDialog();
+  if (
+    e.target === modal &&
+    !['over', 'draft', 'victory'].includes(dialogType) &&
+    !inside(modal, e)
+  )
+    closeDialog();
 };
 $('url').onclick = () => $('url').select();
 $('copy').onclick = async () => {
@@ -1264,7 +1669,8 @@ board.onpointerdown = (e) => {
   aim(e);
   if (g.phase === 'pick') {
     const cell = pointerCell(e);
-    if (cell.inGrid && g.board[cell.idx] && !g.frozen[cell.idx]) {
+    const allowFrozen = !!g.settings.rogue?.swapFrozenAllowed;
+    if (cell.inGrid && g.board[cell.idx] && (allowFrozen || !g.frozen[cell.idx])) {
       swapDrag = { startIdx: cell.idx, moved: false };
     } else {
       swapDrag = null;
@@ -1289,12 +1695,13 @@ board.onpointerup = (e) => {
   aim(e);
   if (g.phase === 'pick') {
     if (!cell.inGrid) return;
+    const allowFrozen = !!g.settings.rogue?.swapFrozenAllowed;
     if (
       activeSwapDrag &&
       activeSwapDrag.moved &&
       cell.idx !== activeSwapDrag.startIdx &&
       g.board[cell.idx] &&
-      !g.frozen[cell.idx]
+      (allowFrozen || !g.frozen[cell.idx])
     ) {
       g.picked = activeSwapDrag.startIdx;
       g.pick(cell.idx);
@@ -1530,7 +1937,7 @@ function draw() {
       4.5,
     );
   }
-  if (!g.up) {
+  if (!g.up && !g.moves.length && g.phase !== 'ceiling') {
     for (let c = 0; c < cols; c++) {
       if (!g.board[c] && g.board[c + cols]) {
         const nearPulse = 0.5 + 0.5 * Math.sin(time * 0.0055) * soft;
@@ -1615,28 +2022,57 @@ function draw() {
       ctx.fillText('已满', x + 50, 58);
       ctx.restore();
     }
-  } else if (picking || g.up || g.direct || g.phase === 'swap' || g.phase === 'over') {
+  } else if (
+    picking ||
+    g.up ||
+    g.direct ||
+    g.phase === 'swap' ||
+    g.phase === 'over' ||
+    g.phase === 'draft' ||
+    g.phase === 'victory'
+  ) {
     ctx.font = 'bold 34px system-ui';
     ctx.textAlign = 'center';
-    ctx.fillStyle = g.up ? '#e9ccff' : g.phase === 'over' ? '#ff99ae' : '#92f9e0';
+    ctx.fillStyle =
+      g.phase === 'victory'
+        ? '#ffe57a'
+        : g.phase === 'draft'
+          ? '#eabfff'
+          : g.up
+            ? '#e9ccff'
+            : g.phase === 'over'
+              ? '#ff99ae'
+              : '#92f9e0';
     let text = picking
       ? g.picked === -1
         ? '选择第一只'
         : '选择第二只'
-      : g.up
-        ? '重力反转'
-        : g.phase === 'over'
-          ? g.endReason === 'timeout'
-            ? 'TIME UP'
-            : 'OVERFLOW'
-          : g.direct
-            ? '清除底行'
-            : '换位中';
+      : g.phase === 'draft'
+        ? '构筑选牌中'
+        : g.phase === 'victory'
+          ? '通关达成！'
+          : g.up
+            ? '重力反转'
+            : g.phase === 'over'
+              ? g.endReason === 'victory'
+                ? 'VICTORY!'
+                : g.endReason === 'timeout'
+                  ? 'TIME UP'
+                  : 'OVERFLOW'
+              : g.direct
+                ? '清除底行'
+                : '换位中';
     ctx.fillText(text, W / 2, 63);
     sparkle(W / 2 - 183 + wave * 4, 50, 13, '#ffe18b');
     sparkle(W / 2 + 183 - wave * 4, 50, 13, '#ffe18b');
   }
-  if (!idle && !picking && !g.up && !g.direct && !['over', 'swap', 'drop'].includes(g.phase)) {
+  if (
+    !idle &&
+    !picking &&
+    !g.up &&
+    !g.direct &&
+    !['over', 'swap', 'drop', 'draft', 'victory'].includes(g.phase)
+  ) {
     tile(g.current, g.col * 100 + 50, 49 + wave * 2, 0.92, 0.92 - 0.022 * wave, 0, true, g.currentFrozen);
   }
 
@@ -1784,21 +2220,24 @@ function draw() {
   ctx.restore();
 
   if (picking) {
+    const allowFrozen = !!g.settings.rogue?.swapFrozenAllowed;
+    const cursorBlocked = !!g.frozen[g.cursor] && !allowFrozen;
     const firstHighlight = swapDrag && swapDrag.moved ? swapDrag.startIdx : g.picked;
     for (const [index, color] of [
       [firstHighlight, '#ffdc48'],
-      [g.cursor, g.frozen[g.cursor] ? '#ff8ea8' : '#78ffdb'],
+      [g.cursor, cursorBlocked ? '#ff8ea8' : '#78ffdb'],
     ]) {
       if (index < 0) continue;
       const x = (index % cols) * 100,
         y = Math.floor(index / cols) * 100 + 100;
+      const idxBlocked = !!g.frozen[index] && !allowFrozen;
       box(
         x + 4,
         y + 4,
         92,
         92,
         19,
-        index === firstHighlight ? '#ffca4250' : g.frozen[index] ? '#ff628444' : '#62ffe238',
+        index === firstHighlight ? '#ffca4250' : idxBlocked ? '#ff628444' : '#62ffe238',
         color,
         7,
       );
@@ -1815,7 +2254,7 @@ function draw() {
       swapDrag.moved &&
       g.cursor !== swapDrag.startIdx &&
       g.board[g.cursor] &&
-      !g.frozen[g.cursor]
+      (allowFrozen || !g.frozen[g.cursor])
     ) {
       const sx = (swapDrag.startIdx % cols) * 100 + 50,
         sy = Math.floor(swapDrag.startIdx / cols) * 100 + 150;
@@ -1835,7 +2274,7 @@ function draw() {
   }
 
   if (overflowing && g.phase !== 'over') {
-    const ratio = Math.max(0, Math.min(1, remain / OVERFLOW_MS));
+    const ratio = Math.max(0, Math.min(1, remain / g.overflowLimit));
     const urgent = remain <= 2000;
     const pillW = 236,
       pillH = 44,
@@ -1886,12 +2325,22 @@ function draw() {
       ctx.fillText(p.text, p.x * 100, yPos);
       continue;
     }
-    const bonusSize = p.combo >= 3 ? 52 : 46;
+    if (p.isProc) {
+      ctx.font = '900 32px "PingFang SC","Microsoft YaHei",system-ui';
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = '#3f115c';
+      ctx.fillStyle = '#ffe985';
+      ctx.strokeText(p.text, p.x * 100, yPos);
+      ctx.fillText(p.text, p.x * 100, yPos);
+      continue;
+    }
+    const totalPts = p.totalPts !== undefined ? p.totalPts : p.pts + (p.bonus || 0);
+    const crit = totalPts >= 15 || p.combo >= 3;
+    const bonusSize = crit ? 54 : 46;
     ctx.font = '1000 ' + bonusSize + 'px system-ui';
     ctx.lineWidth = 8;
-    ctx.strokeStyle = p.combo >= 3 ? '#7f164c' : '#661a69';
-    ctx.fillStyle = p.combo >= 3 ? '#aefeff' : '#fff39a';
-    const totalPts = p.pts + (p.bonus || 0);
+    ctx.strokeStyle = crit ? '#7f164c' : '#661a69';
+    ctx.fillStyle = crit ? '#aefeff' : '#fff39a';
     ctx.strokeText('+' + totalPts, p.x * 100, yPos);
     ctx.fillText('+' + totalPts, p.x * 100, yPos);
     if (p.bonus > 0) {
@@ -1986,16 +2435,26 @@ async function makeCard(record) {
   sky.src = bg.src;
   const logo = document.querySelector('h1 img');
   const { level } = rules(record.mode, record.points);
-  const lineup =
-    record.mode === 'classic' || level === 0
-      ? [3, 2, 1, 5, 4]
-      : level === 1
-        ? [3, 2, 1, 6, 5]
-        : level === 2
-          ? [3, 6, 1, 7, 4]
-          : level === 3
-            ? [6, 2, 8, 7, 4]
-            : [6, 7, 9, 8, 1];
+  let lineup;
+  if (record.mode === 'rogue' && Array.isArray(record.roguePool) && record.roguePool.length) {
+    const base = record.roguePool.slice(0, 5);
+    if (record.rogueWild) {
+      lineup = [base[0] || 1, base[1] || 2, 9, base[2] || 3, base[3] || 4];
+    } else {
+      lineup = base.length >= 5 ? base : [...base, 1, 2, 3, 4, 5].slice(0, 5);
+    }
+  } else {
+    lineup =
+      record.mode === 'classic' || level === 0
+        ? [3, 2, 1, 5, 4]
+        : level === 1
+          ? [3, 2, 1, 6, 5]
+          : level === 2
+            ? [3, 6, 1, 7, 4]
+            : level === 3
+              ? [6, 2, 8, 7, 4]
+              : [6, 7, 9, 8, 1];
+  }
   await Promise.all([sky, logo, ...lineup.map((id) => pets[id])].map((i) => i.decode()));
   const fit = (img, x, y, w, h) => {
     const scale = Math.min(w / img.naturalWidth, h / img.naturalHeight);
@@ -2046,9 +2505,13 @@ async function makeCard(record) {
     label(String(value), x, 832, 54, cream, 325);
   }
   const extras = [];
+  if (record.rogueWon) extras.push('🏆 肉鸽通关');
+  if (record.rogueCards) extras.push('构筑 ' + record.rogueCards + ' 张卡');
   if (record.blitzAddedMs) extras.push('连击加时 +' + Math.round(record.blitzAddedMs / 1000) + 's');
-  if (level >= 4) extras.push('解锁金色管理员');
-  else if (level > 0) extras.push('解锁至 ' + petNames[5 + level]);
+  if (record.mode !== 'rogue') {
+    if (level >= 4) extras.push('解锁金色管理员');
+    else if (level > 0) extras.push('解锁至 ' + petNames[5 + level]);
+  }
   if (record.skillsUsed) extras.push('技能 ' + record.skillsUsed + ' 次');
   if (record.iceBroken) extras.push('破冰 ' + record.iceBroken + ' 次');
   if (extras.length) {
