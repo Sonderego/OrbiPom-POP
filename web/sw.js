@@ -1,7 +1,7 @@
 'use strict';
 // Cache only this game's resources, even on a shared github.io origin.
 const prefix = 'orbipom:' + self.registration.scope + ':';
-const cacheName = prefix + '2';
+const cacheName = prefix + '3';
 const files = [
   './index.html',
   './style.css',
@@ -19,7 +19,19 @@ const files = [
 const full = (path) => new URL(path, self.registration.scope).href;
 const known = new Set(files.map(full));
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(cacheName).then((cache) => cache.addAll(files)));
+  self.skipWaiting();
+  event.waitUntil(
+    caches.open(cacheName).then((cache) =>
+      Promise.all(
+        files.map((f) =>
+          fetch(new Request(f, { cache: 'no-cache' })).then((res) => {
+            if (!res.ok) throw new Error('Precache failed: ' + f);
+            return cache.put(full(f), res);
+          }),
+        ),
+      ),
+    ),
+  );
 });
 self.addEventListener('activate', (event) => {
   event.waitUntil(
@@ -43,7 +55,7 @@ self.addEventListener('fetch', (event) => {
     (async () => {
       const cache = await caches.open(cacheName);
       try {
-        const response = await fetch(event.request);
+        const response = await fetch(event.request, { cache: 'no-cache' });
         if (response.ok) {
           try {
             await cache.put(key, response.clone());
