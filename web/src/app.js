@@ -18,7 +18,7 @@ const pets = [
   }),
 ];
 const modeName = (m) => (m === 'classic' ? '经典模式' : '挑战模式');
-const unlockNames = ['', '诀', '庄方宜', '提弗洛斯', '管理员'];
+const petNames = ['', '祀', '洛茜', '莱万汀', '汤汤', '伊冯', '诀', '庄方宜', '提弗洛斯', '管理员'];
 const read = (k, d) => {
   try {
     return localStorage.getItem('orbipom.' + k) ?? d;
@@ -191,8 +191,9 @@ function sync() {
     const image = badge.querySelector('img'),
       src = pets[6 + level].src;
     if (image.src !== src) image.src = src;
+    image.alt = petNames[6 + level];
     badge.querySelector('span').textContent =
-      '再得 ' + (milestones[level] - g.points) + ' 分解锁 ' + unlockNames[level + 1];
+      '再得 ' + (milestones[level] - g.points) + ' 分解锁 ' + petNames[6 + level];
   }
   if (g.phase === 'menu') menuState();
   $('power').textContent = g.energy + ' / ' + cap;
@@ -201,6 +202,7 @@ function sync() {
   [...$('meter').children].forEach((p, i) => (p.hidden = i >= cap));
   [...$('meter').children].forEach((p, i) => p.classList.toggle('on', i < g.energy));
   if ($('next').src !== pets[g.next].src) $('next').src = pets[g.next].src;
+  $('next').alt = '下一只：' + petNames[g.next];
   for (let i = 0; i < 3; i++) {
     const b = skills[i],
       active = g.phase === 'pick' && i === 0;

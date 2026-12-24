@@ -1099,6 +1099,17 @@ dialog .go {
   height: 52px;
   object-fit: contain;
 }
+.milestones.classic {
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
+}
+.milestones.classic span {
+  padding: 6px 1px;
+}
+.milestones.classic img {
+  width: 44px;
+  height: 42px;
+}
 .actions {
   display: flex;
   gap: 8px;
