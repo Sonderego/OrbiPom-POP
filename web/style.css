@@ -592,6 +592,7 @@ aside {
   top: 19%;
   left: 50%;
   transform: translateX(-50%);
+  max-width: calc(100vw - 24px);
   background: #251447f5;
   border: 1px solid #f0dcff85;
   border-radius: 20px;
@@ -599,7 +600,7 @@ aside {
   font-weight: bold;
   text-align: center;
   pointer-events: none;
-  white-space: nowrap;
+  white-space: normal;
 }
 dialog {
   width: min(92vw, 446px);
@@ -1088,10 +1089,26 @@ dialog .go {
   font-size: 13px;
   color: #fff2c3;
 }
+.milestones b {
+  font-size: 12px;
+  color: #fff;
+  line-height: 1.2;
+}
 .milestones img {
   width: 55px;
   height: 52px;
   object-fit: contain;
+}
+.milestones.classic {
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
+}
+.milestones.classic span {
+  padding: 6px 1px;
+}
+.milestones.classic img {
+  width: 44px;
+  height: 42px;
 }
 .actions {
   display: flex;

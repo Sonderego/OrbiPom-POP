@@ -2,7 +2,10 @@
 'use strict';
 const COLS = 8,
   ROWS = 7,
-  N = COLS * ROWS;
+  N = COLS * ROWS,
+  WILD = 9,
+  WILD_CUTOFF = 343597384, // ~8% of 2^32 (exact 8.0000000%)
+  NORMAL_STEP = 493921239; // (2^32 - WILD_CUTOFF) / 8 = exact uniform 11.5% each
 const milestones = [50, 100, 150, 200];
 const validMode = (m) => m === 'growth' || m === 'classic';
 const uint = (n) => Number.isSafeInteger(n) && n >= 0;
@@ -13,20 +16,46 @@ function rules(mode, score) {
     level,
     types: 5 + level,
     cap: level >= 2 ? 10 : 7,
-    costs: level >= 3 ? [2, 4, 6] : [3, 5, 7],
+    costs: level >= 3 ? [2, 3, 6] : [3, 4, 7],
+    comboBonus: level >= 2,
+    wild: level >= 4,
   };
 }
 
 // Scan each row separately. Keep the runs so two groups in one wave
 // receive separate popups, but charge the shared meter only once.
+// Golden wildcard (WILD = 9) matches any horizontal run of at least 3 tiles;
+// overlapping wildcard bridges merge into one group so each cell scores once.
 function runs(board) {
   const groups = [];
   for (let base = 0; base < N; base += COLS) {
-    for (let i = base, j; i < base + COLS; i = j) {
-      j = i + 1;
-      while (j < base + COLS && board[j] === board[i]) j++;
-      if (board[i] && j - i >= 3) groups.push(Array.from({ length: j - i }, (_, k) => i + k));
+    const end = base + COLS;
+    const seen = new Set();
+    for (let i = base; i < end; i++) if (board[i]) seen.add(board[i]);
+    const spans = [];
+    for (const color of seen) {
+      for (let i = base; i < end; ) {
+        if (board[i] !== color && board[i] !== WILD) {
+          i++;
+          continue;
+        }
+        let j = i + 1;
+        while (j < end && (board[j] === color || board[j] === WILD)) j++;
+        if (j - i >= 3) spans.push([i, j - 1]);
+        i = j;
+      }
     }
+    spans.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const rowGroups = [];
+    for (const [start, stop] of spans) {
+      const prev = rowGroups[rowGroups.length - 1];
+      if (prev && start <= prev[prev.length - 1]) {
+        for (let k = prev[prev.length - 1] + 1; k <= stop; k++) prev.push(k);
+      } else {
+        rowGroups.push(Array.from({ length: stop - start + 1 }, (_, k) => start + k));
+      }
+    }
+    groups.push(...rowGroups);
   }
   return groups;
 }
@@ -59,9 +88,13 @@ class OrbiGame {
   roll() {
     // All gameplay randomness lives here. Cosmetic effects never advance it.
     this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0;
-    const n = this.settings.types;
-    if (n === 5) return Math.min(5, 1 + Math.floor((this.seed >>> 24) / 51));
-    return 1 + Math.floor((this.seed * n) / 4294967296);
+    const { types, wild } = this.settings;
+    if (wild) {
+      if (this.seed < WILD_CUTOFF) return WILD;
+      return 1 + Math.floor((this.seed - WILD_CUTOFF) / NORMAL_STEP);
+    }
+    if (types === 5) return Math.min(5, 1 + Math.floor((this.seed >>> 24) / 51));
+    return 1 + Math.floor((this.seed * types) / 4294967296);
   }
   reset(phase = 'aim', mode = this.mode, seed = newSeed()) {
     this.mode = validMode(mode) ? mode : 'growth';
@@ -265,7 +298,10 @@ class OrbiGame {
     const hits = matchRows(this.board);
     if (hits.length) this.clear(hits, false);
     else if (this.up) this.setPhase('ceiling', 225);
-    else this.setPhase('aim');
+    else {
+      this.combo = 0;
+      this.setPhase('aim');
+    }
   }
   clear(hits, direct) {
     this.direct = direct;
@@ -305,8 +341,11 @@ class OrbiGame {
           for (const i of hits) this.board[i] = 0;
           const oldLevel = this.settings.level;
           this.points += hits.length;
-          // Commit the new cap and the wave's single charge together.
-          if (!this.direct) this.energy = Math.min(this.settings.cap, this.energy + 1);
+          // Commit the new cap, combo bonus, and the wave's charge together.
+          if (!this.direct) {
+            const gain = this.combo >= 2 && this.settings.comboBonus ? 2 : 1;
+            this.energy = Math.min(this.settings.cap, this.energy + gain);
+          }
           if (this.settings.level > oldLevel) this.emit('unlock', this.settings.level);
           this.emit('score', hits);
           this.marking = [];
@@ -318,6 +357,6 @@ class OrbiGame {
     }
   }
 }
-const OrbiRules = { OrbiGame, matchRows, runs, compact, rules, milestones };
+const OrbiRules = { OrbiGame, matchRows, runs, compact, rules, milestones, WILD };
 if (typeof module !== 'undefined' && module.exports) module.exports = OrbiRules;
 if (typeof window !== 'undefined') Object.assign(window, OrbiRules);
