@@ -49,6 +49,10 @@
             fill="currentColor"
           />
         </symbol>
+        <symbol id="book" viewBox="0 0 24 24">
+          <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5z" class="stroke" />
+          <path d="M4 19a2.5 2.5 0 0 1 2.5-2.5H20M9 8h7M9 12h5" class="stroke" />
+        </symbol>
         <symbol id="timer" viewBox="0 0 24 24">
           <path d="M9 2h6M12 14l3.5-3.5" class="stroke" />
           <circle cx="12" cy="14" r="8" class="stroke" />
@@ -158,6 +162,9 @@
             <svg><use href="#medal" /></svg>
             <em id="achBadge">0</em>
           </button>
+          <button id="codexBtn" class="glass circle" title="山团团图鉴" aria-label="查看山团团与卡牌图鉴">
+            <svg><use href="#book" /></svg>
+          </button>
           <button id="bgBtn" class="glass circle" title="游戏设置" aria-label="游戏设置">
             <svg><use href="#settings" /></svg>
           </button>
@@ -238,7 +245,9 @@
           </div>
           <div id="rogueBar" class="rogueBar" hidden>
             <div class="rogueMain">
+              <span id="rogueStage" class="rogueStage" hidden></span>
               <span id="rogueGoal" class="rogueGoal"></span>
+              <span id="rogueEvent" class="rogueEvent" hidden></span>
               <div id="rogueSquad" class="rogueSquad" aria-label="本局小队"></div>
             </div>
             <button id="deckBtn" class="deckBtn" title="查看已选卡组与词条" aria-label="查看本局卡组">
@@ -253,6 +262,9 @@
               aria-label="9 列 8 行棋盘，点击一列投放，或用左右方向键选列、空格投放"
               role="application"
             ></canvas>
+            <div id="stageBanner" class="stageBanner" role="status" hidden></div>
+            <div id="evoOverlay" class="evoOverlay" role="status" hidden></div>
+            <div id="rogueStatus" class="rogueStatus" hidden></div>
             <div id="cancelCue" role="status" hidden>已取消投放</div>
             <div id="cardBonus" role="status" hidden></div>
             <div id="combo" aria-live="polite"></div>
@@ -277,6 +289,7 @@
                   <canvas class="vgaLabel" id="vgaNext" aria-hidden="true"></canvas>
                   <div class="nextWrap" id="nextWrap">
                     <img id="next" alt="下一只山团团" />
+                    <span id="nextJam" class="nextJam" hidden>📡</span>
                   </div>
                 </div>
               </div>
@@ -427,17 +440,22 @@
           <div id="deckPanel" hidden>
             <details id="deckStats">
               <summary>查看阵容与当前加成</summary>
+              <div id="deckArchetype" class="deckArchetype" hidden></div>
               <div id="deckSquad" class="deckSquad"></div>
               <div id="deckSummary" class="deckSummary"></div>
               <div id="deckCounters" class="deckCounters" hidden></div>
+              <div id="deckEvolutions" class="deckEvolutions" hidden></div>
             </details>
             <div id="deckList" class="deckList"></div>
-            <button id="deckDone" class="minor">返回</button>
+            <div class="deckFooter">
+              <button id="deckCodexBtn" class="minor">打开图鉴</button>
+              <button id="deckDone" class="minor">返回</button>
+            </div>
           </div>
           <div id="victoryPanel" hidden>
             <div class="victoryCrown">🏆</div>
-            <p class="victorySub">突破 1000 分 · 零号委托圆满通关！</p>
-            <b id="victoryScore" class="victoryScore">1000</b>
+            <p class="victorySub">突破 1500 分 · 零号委托圆满通关！</p>
+            <b id="victoryScore" class="victoryScore">1500</b>
             <p id="victoryInfo" class="statLine"></p>
             <button class="go" id="goEndless">领取赐福 · 进入无尽模式</button>
             <button class="minor" id="finishVictory">见好就收 · 胜利结算上榜</button>
@@ -455,17 +473,93 @@
             <button id="achDone" class="minor">返回</button>
           </div>
           <div id="themePanel" hidden>
-            <h3 id="draftStyleTitle">零号委托 · 选牌显示</h3>
-            <div class="draftStyles" role="group" aria-labelledby="draftStyleTitle">
-              <button data-draft-style="single" aria-pressed="true">点开查看</button>
-              <button data-draft-style="all" aria-pressed="false">全部展示</button>
+            <div class="prefScroll">
+              <h3 id="draftStyleTitle">零号委托 · 选牌显示</h3>
+              <div class="draftStyles" role="group" aria-labelledby="draftStyleTitle">
+                <button data-draft-style="single" aria-pressed="true">点开查看</button>
+                <button data-draft-style="all" aria-pressed="false">全部展示</button>
+              </div>
+              <p class="themeIntro" id="draftStyleHint"></p>
+              <div class="prefList">
+                <div class="prefRow">
+                  <span>角色语音</span>
+                  <div class="segBtns" role="group" aria-label="角色语音">
+                    <button data-pref="voiceEnabled" data-val="true" aria-pressed="true">开启</button>
+                    <button data-pref="voiceEnabled" data-val="false" aria-pressed="false">关闭</button>
+                  </div>
+                </div>
+                <div class="prefRow voiceVolRow">
+                  <span>语音音量</span>
+                  <div class="volControl">
+                    <input id="voiceVol" type="range" min="0" max="100" step="5" value="90" aria-label="语音音量" />
+                    <b id="voiceVolText">90%</b>
+                  </div>
+                </div>
+                <div class="prefRow">
+                  <span>技能动画</span>
+                  <div class="segBtns" role="group" aria-label="技能动画">
+                    <button data-pref="animLevel" data-val="full" aria-pressed="true">完整</button>
+                    <button data-pref="animLevel" data-val="compact" aria-pressed="false">简洁</button>
+                    <button data-pref="animLevel" data-val="minimal" aria-pressed="false">极简</button>
+                  </div>
+                </div>
+                <div class="prefRow">
+                  <span>屏幕震动</span>
+                  <div class="segBtns" role="group" aria-label="屏幕震动">
+                    <button data-pref="shakeEnabled" data-val="true" aria-pressed="true">开启</button>
+                    <button data-pref="shakeEnabled" data-val="false" aria-pressed="false">关闭</button>
+                  </div>
+                </div>
+                <div class="prefRow">
+                  <span>粒子质量</span>
+                  <div class="segBtns" role="group" aria-label="粒子质量">
+                    <button data-pref="particleQuality" data-val="high" aria-pressed="true">高</button>
+                    <button data-pref="particleQuality" data-val="medium" aria-pressed="false">中</button>
+                    <button data-pref="particleQuality" data-val="low" aria-pressed="false">低</button>
+                  </div>
+                </div>
+                <div class="prefRow">
+                  <span>能力提示</span>
+                  <div class="segBtns" role="group" aria-label="角色能力提示">
+                    <button data-pref="abilityBarMode" data-val="auto" aria-pressed="true">自动</button>
+                    <button data-pref="abilityBarMode" data-val="always" aria-pressed="false">常驻</button>
+                    <button data-pref="abilityBarMode" data-val="collapsed" aria-pressed="false">收起</button>
+                  </div>
+                </div>
+                <div class="prefRow">
+                  <span>纵消提示</span>
+                  <div class="segBtns" role="group" aria-label="纵消提示">
+                    <button data-pref="verticalHint" data-val="true" aria-pressed="true">开启</button>
+                    <button data-pref="verticalHint" data-val="false" aria-pressed="false">关闭</button>
+                  </div>
+                </div>
+                <div class="prefRow">
+                  <span>附着说明</span>
+                  <div class="segBtns" role="group" aria-label="特殊附着说明">
+                    <button data-pref="attachTipMode" data-val="first" aria-pressed="true">首次</button>
+                    <button data-pref="attachTipMode" data-val="always" aria-pressed="false">始终</button>
+                    <button data-pref="attachTipMode" data-val="off" aria-pressed="false">关闭</button>
+                  </div>
+                </div>
+              </div>
+              <details id="themePicker">
+                <summary><svg><use href="#scene" /></svg>主题背景 <span id="themeName"></span></summary>
+                <div id="themeGrid" class="themeGrid"></div>
+              </details>
             </div>
-            <p class="themeIntro" id="draftStyleHint"></p>
-            <details id="themePicker">
-              <summary><svg><use href="#scene" /></svg>主题背景 <span id="themeName"></span></summary>
-              <div id="themeGrid" class="themeGrid"></div>
-            </details>
             <button id="themeDone" class="minor">完成</button>
+          </div>
+          <div id="codexPanel" hidden>
+            <div id="codexSummary" class="codexSummary"></div>
+            <div class="tabs tabs3" id="codexTabs" role="tablist" aria-label="图鉴分类">
+              <button role="tab" data-codex-tab="pets" aria-selected="true">山团团</button>
+              <button role="tab" data-codex-tab="cards" aria-selected="false">卡牌</button>
+              <button role="tab" data-codex-tab="archs" aria-selected="false">流派徽章</button>
+            </div>
+            <div id="codexCardFilters" class="codexFilters" hidden></div>
+            <div id="codexVoiceLine" class="codexVoiceLine" role="status" hidden></div>
+            <div id="codexBody" class="codexBody"></div>
+            <button id="codexDone" class="minor">返回</button>
           </div>
           <div id="freshPanel" hidden>
             <p>开始新对局会替换上次的进度。</p>
@@ -488,9 +582,13 @@
       </dialog>
     </main>
     <script src="./vendor/qrcode.min.js"></script>
+    <script src="./src/pets.js"></script>
     <script src="./src/roguelike.js"></script>
+    <script src="./src/board.js"></script>
     <script src="./src/game.js"></script>
     <script src="./src/achievements.js"></script>
+    <script src="./src/voices.js"></script>
+    <script src="./src/codex.js"></script>
     <script src="./src/audio.js"></script>
     <script src="./src/vga.js"></script>
     <script src="./src/app.js"></script>

@@ -9,6 +9,8 @@ const OrbiAudio = (() => {
     bgmSuspended = false,
     bgmEl = null,
     bgmBaseVol = 0.32,
+    voiceDucked = false,
+    eventDuckUntil = 0,
     duckTimer = null,
     audio,
     master,
@@ -46,12 +48,22 @@ const OrbiAudio = (() => {
     bgmSuspended = !!paused;
     syncBgmPlay();
   }
+  function applyBgmVolume() {
+    if (!bgmEl) return;
+    bgmEl.volume = voiceDucked || Date.now() < eventDuckUntil ? bgmBaseVol * 0.28 : bgmBaseVol;
+  }
+  function setVoiceDuck(active) {
+    voiceDucked = !!active;
+    applyBgmVolume();
+  }
   function duckBgm(ms = 1100) {
     if (!bgmEl || bgmEl.paused) return;
     clearTimeout(duckTimer);
-    bgmEl.volume = bgmBaseVol * 0.35;
+    eventDuckUntil = Date.now() + ms;
+    applyBgmVolume();
     duckTimer = setTimeout(() => {
-      if (bgmEl) bgmEl.volume = bgmBaseVol;
+      eventDuckUntil = 0;
+      applyBgmVolume();
     }, ms);
   }
   function mute(value) {
@@ -159,9 +171,19 @@ const OrbiAudio = (() => {
       }
       return;
     }
-    if (type === 'unlock' || type === 'record' || type === 'achieve' || type === 'victory' || type === 'shield') {
+    if (type === 'unlock' || type === 'record' || type === 'achieve' || type === 'victory' || type === 'shield' || type === 'evolution') {
       const seq =
-        type === 'victory'
+        type === 'evolution'
+          ? [
+              [0, 523, 0.08, 0.24],
+              [0.06, 659, 0.08, 0.25],
+              [0.12, 784, 0.09, 0.26],
+              [0.19, 1047, 0.12, 0.28],
+              [0.27, 1319, 0.13, 0.28],
+              [0.36, 1568, 0.16, 0.26],
+              [0.46, 2093, 0.34, 0.24],
+            ]
+          : type === 'victory'
           ? [
               [0, 523, 0.08, 0.26],
               [0.08, 659, 0.08, 0.26],
@@ -212,6 +234,255 @@ const OrbiAudio = (() => {
       }
       return;
     }
+    if (type === 'thunderCol') {
+      // Zhuang Fangyi「惊霆无声」: deep golden rumble + crackling discharge + bright gold chord.
+      const len = Math.floor(audio.sampleRate * 0.42);
+      const buf = audio.createBuffer(1, len, audio.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        const env = Math.pow(1 - i / len, 1.55) * (i < 1200 ? i / 1200 : 1);
+        data[i] = (Math.random() * 2 - 1) * env;
+      }
+      const noise = audio.createBufferSource();
+      noise.buffer = buf;
+      const filt = audio.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.setValueAtTime(2400, t);
+      filt.frequency.exponentialRampToValueAtTime(260, t + 0.4);
+      filt.Q.value = 0.9;
+      const ng = audio.createGain();
+      ng.gain.setValueAtTime(0.62, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+      noise.connect(filt).connect(ng).connect(master);
+      noise.start(t);
+      const sub = audio.createOscillator(), sg = audio.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(140, t);
+      sub.frequency.exponentialRampToValueAtTime(48, t + 0.34);
+      sg.gain.setValueAtTime(0.38, t);
+      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
+      sub.connect(sg).connect(master);
+      sub.start(t);
+      sub.stop(t + 0.38);
+      for (const [offset, freq, dur, vol] of [
+        [0, 1047, 0.22, 0.24],
+        [0.04, 1319, 0.24, 0.22],
+        [0.08, 1568, 0.28, 0.24],
+        [0.14, 2093, 0.36, 0.2],
+      ]) {
+        const osc = audio.createOscillator(),
+          g = audio.createGain(),
+          at = t + offset;
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, at);
+        g.gain.setValueAtTime(0.001, at);
+        g.gain.linearRampToValueAtTime(vol, at + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.001, at + dur);
+        osc.connect(g).connect(master);
+        osc.start(at);
+        osc.stop(at + dur + 0.01);
+      }
+      return;
+    }
+    if (type === 'duskMelt') {
+      // Laevatain「黄昏」: warm blazing sweep + shimmering melt chimes.
+      const len = Math.floor(audio.sampleRate * 0.45);
+      const buf = audio.createBuffer(1, len, audio.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        const env = Math.sin(Math.PI * Math.pow(i / len, 0.72));
+        data[i] = (Math.random() * 2 - 1) * env;
+      }
+      const noise = audio.createBufferSource();
+      noise.buffer = buf;
+      const filt = audio.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.setValueAtTime(220, t);
+      filt.frequency.exponentialRampToValueAtTime(1900, t + 0.2);
+      filt.frequency.exponentialRampToValueAtTime(420, t + 0.45);
+      filt.Q.value = 1.1;
+      const ng = audio.createGain();
+      ng.gain.setValueAtTime(0.58, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+      noise.connect(filt).connect(ng).connect(master);
+      noise.start(t);
+      for (const [offset, freq, dur, vol] of [
+        [0.08, 1397, 0.14, 0.12],
+        [0.14, 1760, 0.16, 0.12],
+        [0.21, 2349, 0.2, 0.11],
+      ]) {
+        const osc = audio.createOscillator(), g = audio.createGain(), at = t + offset;
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, at);
+        g.gain.setValueAtTime(0.001, at);
+        g.gain.linearRampToValueAtTime(vol, at + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.001, at + dur);
+        osc.connect(g).connect(master);
+        osc.start(at);
+        osc.stop(at + dur + 0.01);
+      }
+      return;
+    }
+    if (type === 'swordCross' || type === 'clawSlash' || type === 'frostSlash') {
+      const hits = type === 'frostSlash' ? [[0, 2200, 520, 0.16], [0.06, 3600, 1200, 0.14]] : type === 'swordCross' ? [[0, 1950, 420, 0.11], [0.075, 2400, 520, 0.12]] : [[0, 1500, 320, 0.085], [0.055, 1750, 380, 0.09]];
+      for (const [off, f1, f2, dur] of hits) {
+        const at = t + off;
+        const osc = audio.createOscillator(), g = audio.createGain();
+        osc.type = type === 'frostSlash' ? 'sine' : 'sawtooth';
+        osc.frequency.setValueAtTime(f1, at);
+        osc.frequency.exponentialRampToValueAtTime(f2, at + dur);
+        const filt = audio.createBiquadFilter();
+        filt.type = 'bandpass';
+        filt.frequency.value = type === 'frostSlash' ? 3200 : 1800;
+        filt.Q.value = 1.4;
+        g.gain.setValueAtTime(0.001, at);
+        g.gain.linearRampToValueAtTime(0.24, at + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.001, at + dur);
+        osc.connect(filt).connect(g).connect(master);
+        osc.start(at);
+        osc.stop(at + dur + 0.01);
+      }
+      return;
+    }
+    if (type === 'arcChain') {
+      for (const [off, freq] of [[0, 1480], [0.045, 2217], [0.09, 1760], [0.135, 2637]]) {
+        const at = t + off;
+        const osc = audio.createOscillator(), g = audio.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(freq, at);
+        const filt = audio.createBiquadFilter();
+        filt.type = 'lowpass';
+        filt.frequency.value = 3400;
+        g.gain.setValueAtTime(0.001, at);
+        g.gain.linearRampToValueAtTime(0.14, at + 0.004);
+        g.gain.exponentialRampToValueAtTime(0.001, at + 0.055);
+        osc.connect(filt).connect(g).connect(master);
+        osc.start(at);
+        osc.stop(at + 0.06);
+      }
+      return;
+    }
+    if (type === 'windArrows') {
+      for (const off of [0, 0.055, 0.11]) {
+        const at = t + off;
+        const len = Math.floor(audio.sampleRate * 0.1);
+        const buf = audio.createBuffer(1, len, audio.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.sin(Math.PI * (i / len));
+        const src = audio.createBufferSource(); src.buffer = buf;
+        const filt = audio.createBiquadFilter(); filt.type = 'highpass';
+        filt.frequency.setValueAtTime(1600, at);
+        filt.frequency.exponentialRampToValueAtTime(4200, at + 0.09);
+        const ng = audio.createGain();
+        ng.gain.setValueAtTime(0.28, at);
+        ng.gain.exponentialRampToValueAtTime(0.001, at + 0.1);
+        src.connect(filt).connect(ng).connect(master);
+        src.start(at);
+      }
+      return;
+    }
+    if (type === 'blast') {
+      const sub = audio.createOscillator(), sg = audio.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(165, t);
+      sub.frequency.exponentialRampToValueAtTime(42, t + 0.24);
+      sg.gain.setValueAtTime(0.42, t);
+      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.26);
+      sub.connect(sg).connect(master);
+      sub.start(t); sub.stop(t + 0.28);
+      const len = Math.floor(audio.sampleRate * 0.2);
+      const buf = audio.createBuffer(1, len, audio.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.0);
+      const src = audio.createBufferSource(); src.buffer = buf;
+      const filt = audio.createBiquadFilter(); filt.type = 'lowpass'; filt.frequency.value = 1100;
+      const ng = audio.createGain(); ng.gain.setValueAtTime(0.48, t); ng.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+      src.connect(filt).connect(ng).connect(master); src.start(t);
+      return;
+    }
+    if (type === 'inkFlow' || type === 'pohuiBurst' || type === 'wildResonance') {
+      const seq =
+        type === 'inkFlow'
+          ? [[0, 784, 0.11, 0.2], [0.055, 880, 0.12, 0.2], [0.11, 1175, 0.18, 0.18]]
+          : type === 'pohuiBurst'
+            ? [[0, 440, 0.22, 0.22], [0.03, 880, 0.22, 0.18], [0.08, 1319, 0.26, 0.16]]
+            : [[0, 523, 0.18, 0.2], [0.04, 784, 0.2, 0.2], [0.08, 1047, 0.24, 0.2], [0.12, 1568, 0.3, 0.18]];
+      for (const [off, freq, dur, vol] of seq) {
+        const at = t + off;
+        const osc = audio.createOscillator(), g = audio.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, at);
+        g.gain.setValueAtTime(0.001, at);
+        g.gain.linearRampToValueAtTime(vol, at + 0.01);
+        g.gain.exponentialRampToValueAtTime(0.001, at + dur);
+        osc.connect(g).connect(master);
+        osc.start(at); osc.stop(at + dur + 0.01);
+      }
+      return;
+    }
+    if (type === 'lightning') {
+      // Golden thunder: crisp crackle + warm bright resonant chord (gold feel, not dark/purple).
+      const len = Math.floor(audio.sampleRate * 0.22);
+      const buf = audio.createBuffer(1, len, audio.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.1);
+      }
+      const noise = audio.createBufferSource();
+      noise.buffer = buf;
+      const filt = audio.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.setValueAtTime(1900, t);
+      filt.frequency.exponentialRampToValueAtTime(620, t + 0.2);
+      filt.Q.value = 1.2;
+      const ng = audio.createGain();
+      ng.gain.setValueAtTime(0.45, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      noise.connect(filt).connect(ng).connect(master);
+      noise.start(t);
+      for (const [offset, freq, dur, vol] of [
+        [0, 1047, 0.14, 0.22],
+        [0.025, 1319, 0.16, 0.2],
+        [0.05, 1568, 0.22, 0.22],
+        [0.09, 2093, 0.18, 0.14],
+      ]) {
+        const osc = audio.createOscillator(),
+          g = audio.createGain(),
+          at = t + offset;
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, at);
+        g.gain.setValueAtTime(0.001, at);
+        g.gain.linearRampToValueAtTime(vol, at + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.001, at + dur);
+        osc.connect(g).connect(master);
+        osc.start(at);
+        osc.stop(at + dur + 0.01);
+      }
+      return;
+    }
+    if (type === 'flame') {
+      const len = Math.floor(audio.sampleRate * 0.28);
+      const buf = audio.createBuffer(1, len, audio.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        const env = Math.sin(Math.PI * (i / len)) * Math.pow(1 - i / len, 0.8);
+        data[i] = (Math.random() * 2 - 1) * env;
+      }
+      const noise = audio.createBufferSource();
+      noise.buffer = buf;
+      const filt = audio.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.setValueAtTime(320, t);
+      filt.frequency.exponentialRampToValueAtTime(1400, t + 0.14);
+      filt.frequency.exponentialRampToValueAtTime(480, t + 0.28);
+      filt.Q.value = 1.4;
+      const ng = audio.createGain();
+      ng.gain.setValueAtTime(0.55, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+      noise.connect(filt).connect(ng).connect(master);
+      noise.start(t);
+      return;
+    }
     const notes =
       {
         start: [
@@ -254,6 +525,26 @@ const OrbiAudio = (() => {
           [0, 340, 0.11, 1280],
           [0.09, 1180, 0.12, 620],
         ],
+        slash: [[0, 1650, 0.095, 360]],
+        rockCrack: [[0, 190, 0.075, 95]],
+        rockBreak: [
+          [0, 160, 0.09, 70],
+          [0.03, 310, 0.08, 120],
+        ],
+        sing: [
+          [0, 1047, 0.07],
+          [0.07, 1319, 0.07],
+          [0.14, 1568, 0.16],
+        ],
+        stageUp: [
+          [0, 440, 0.08],
+          [0.08, 554, 0.08],
+          [0.16, 659, 0.16],
+        ],
+        eventWarn: [
+          [0, 880, 0.06],
+          [0.11, 880, 0.06],
+        ],
         bad: [[0, 210, 0.09, 150]],
         bonus: [
           [0, 880, 0.055],
@@ -285,5 +576,5 @@ const OrbiAudio = (() => {
       osc.stop(at + d + 0.01);
     }
   }
-  return { mute, setBgm, suspendBgm, duckBgm, awaken, sound };
+  return { mute, setBgm, suspendBgm, duckBgm, setVoiceDuck, awaken, sound };
 })();

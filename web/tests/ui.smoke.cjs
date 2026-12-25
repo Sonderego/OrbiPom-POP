@@ -130,3 +130,27 @@ test('触屏移出后滑回仍取消，正常拖动只投一只，按下换位�
   await touch('touchEnd');
   assert.equal(await page.evaluate(() => g.phase), 'pick');
 });
+
+test('四位新伙伴在手机首页、手牌和续局棋盘均可显示', async t => {
+  const page = await openGame(t, 390, 844);
+  await page.tap('[data-mode="rogue"]');
+  const names = await page.evaluate(async () => {
+    const images = [...document.querySelectorAll('#gang img')].filter(i => /p1[0-3]\.webp$/.test(i.src));
+    await Promise.all(images.map(i => i.decode()));
+    return images.map(i => i.alt);
+  });
+  assert.deepEqual(names, ['别礼', '梨诺', '陈千语', '佩丽卡']);
+  await page.tap('#start');
+  await page.evaluate(() => {
+    g.rogue.pool = [1, 10, 11, 12, 13];
+    g.board.splice(63, 4, 10, 11, 12, 13);
+    g.current = 12;
+    g.next = 13;
+    g.drops = 4;
+    g.check();
+  });
+  await page.reload();
+  await page.tap('#start');
+  assert.deepEqual(await page.evaluate(() => g.board.slice(63, 67)), [10, 11, 12, 13]);
+  assert.ok((await page.getAttribute('#next', 'alt')).includes('佩丽卡'));
+});

@@ -237,7 +237,7 @@ const ACHIEVEMENTS = [
   {
     id: 'rogue_win',
     name: '终末构筑师',
-    desc: '零号委托突破 1000 分成功通关',
+    desc: '零号委托突破 1500 分成功通关',
     cat: 'mode',
     tier: 'gold',
     icon: '🏆',
@@ -249,6 +249,91 @@ const ACHIEVEMENTS = [
     cat: 'mode',
     tier: 'gold',
     icon: '🌠',
+  },
+  // 四阶段演出与图鉴成就 (10)
+  {
+    id: 'rogue_thunder_col',
+    name: '惊霆无声',
+    desc: '首次释放庄方宜强化大招「惊霆无声」',
+    cat: 'skill',
+    tier: 'silver',
+    icon: '⚡',
+  },
+  {
+    id: 'rogue_full_col',
+    name: '一剑开天',
+    desc: '单次庄方宜雷击清除满列 8 只山团团',
+    cat: 'skill',
+    tier: 'gold',
+    icon: '⚔️',
+  },
+  {
+    id: 'rogue_dusk_8',
+    name: '冰消雪释',
+    desc: '单次莱万汀「黄昏」融化 8 块及以上冰壳',
+    cat: 'growth',
+    tier: 'gold',
+    icon: '🔥',
+  },
+  {
+    id: 'rogue_free_flips_5',
+    name: '空中作业',
+    desc: '单局使用 5 次及以上免费重力反转',
+    cat: 'skill',
+    tier: 'silver',
+    icon: '🌪️',
+  },
+  {
+    id: 'rogue_ink_combo_3',
+    name: '妙笔生花',
+    desc: '免费换位单次触发 3 波及以上连击',
+    cat: 'combo',
+    tier: 'gold',
+    icon: '🖌️',
+  },
+  {
+    id: 'rogue_cross_match',
+    name: '纵横之间',
+    desc: '首次完成横纵交叉消除',
+    cat: 'combo',
+    tier: 'silver',
+    icon: '✚',
+  },
+  {
+    id: 'rogue_blast_3',
+    name: '艺术就是爆炸',
+    desc: '单次投放累计触发 3 次及以上爆炸效果',
+    cat: 'skill',
+    tier: 'gold',
+    icon: '💥',
+  },
+  {
+    id: 'rogue_encore',
+    name: '安可！',
+    desc: '成功触发「安可演出」延长梨诺演唱状态',
+    cat: 'growth',
+    tier: 'gold',
+    icon: '🎵',
+  },
+  {
+    id: 'codex_all_pets',
+    name: '全员到齐',
+    desc: '在图鉴中解锁全部 13 位山团团',
+    cat: 'mode',
+    tier: 'gold',
+    icon: '📖',
+    stat: 'codexPets',
+    target: 13,
+  },
+  {
+    id: 'codex_5_archs',
+    name: '百战成章',
+    desc: '使用 5 种不同流派在零号委托中通关',
+    cat: 'mode',
+    tier: 'gold',
+    icon: '🏅',
+    stat: 'codexArchs',
+    target: 5,
   },
 ];
 
@@ -268,7 +353,9 @@ function normalize(raw) {
         16,
       )
     : [];
-  return { unlocked, stats: { totalCleared, visitedThemes } };
+  const codexPets = Math.max(0, Number(raw?.stats?.codexPets) || 0);
+  const codexArchs = Math.max(0, Number(raw?.stats?.codexArchs) || 0);
+  return { unlocked, stats: { totalCleared, visitedThemes, codexPets, codexArchs } };
 }
 
 function progress(state, ach) {
@@ -278,7 +365,11 @@ function progress(state, ach) {
       ? state.stats.visitedThemes.length
       : ach.stat === 'totalCleared'
         ? state.stats.totalCleared
-        : 0;
+        : ach.stat === 'codexPets'
+          ? state.stats.codexPets || 0
+          : ach.stat === 'codexArchs'
+            ? state.stats.codexArchs || 0
+            : 0;
   return { current: Math.min(cur, ach.target), target: ach.target };
 }
 
@@ -316,6 +407,38 @@ function evaluate(state, eventName, payload, game, now = Date.now()) {
     grant('rogue_win');
   }
 
+  if (eventName === 'codex' && payload) {
+    if (Number.isFinite(payload.petsUnlocked)) {
+      state.stats.codexPets = Math.max(state.stats.codexPets || 0, Math.floor(payload.petsUnlocked));
+    }
+    if (Number.isFinite(payload.archetypesWon)) {
+      state.stats.codexArchs = Math.max(state.stats.codexArchs || 0, Math.floor(payload.archetypesWon));
+    }
+    if (state.stats.codexPets >= 13) grant('codex_all_pets');
+    if (state.stats.codexArchs >= 5) grant('codex_5_archs');
+    return newly;
+  }
+
+  if (eventName === 'roleEffect' && payload) {
+    if (payload.kind === 'pet7_col') {
+      grant('rogue_thunder_col');
+      if ((payload.clearedInMainCol || 0) >= 8) grant('rogue_full_col');
+    } else if (payload.kind === 'pet3_dusk' && (payload.targets?.length || 0) >= 8) {
+      grant('rogue_dusk_8');
+    }
+    return newly;
+  }
+
+  if (eventName === 'rogueProc' && payload?.id === 'evo_11') {
+    grant('rogue_encore');
+    return newly;
+  }
+
+  if (eventName === 'blastProc' && typeof payload === 'number' && payload >= 3) {
+    grant('rogue_blast_3');
+    return newly;
+  }
+
   if (eventName === 'safe' && typeof payload === 'number' && payload <= 1500) {
     grant('clutch_save');
     return newly;
@@ -338,6 +461,8 @@ function evaluate(state, eventName, payload, game, now = Date.now()) {
       if (payload.source === 'flip' && payload.combo >= 3) grant('flip_combo');
       if (payload.wildBridge) grant('wild_bridge');
       if (payload.clutchTop) grant('top_match');
+      if (payload.hasIntersection) grant('rogue_cross_match');
+      if (payload.actionFreeTag === 'freeSwap' && payload.combo >= 3) grant('rogue_ink_combo_3');
     } else if (payload.directFullRow) {
       grant('full_clear');
     }
@@ -355,9 +480,10 @@ function evaluate(state, eventName, payload, game, now = Date.now()) {
     if (game.mode === 'rogue' && game.rogue) {
       if (game.rogue.cards.length >= 1) grant('rogue_start');
       if (game.rogue.cards.length >= 5) grant('rogue_5cards');
-      const petCards = game.rogue.cards.filter((id) => /^pet_[1-9]$/.test(id)).length;
+      const petCards = game.settings.rogue.petCardsCount;
       if (petCards >= 2) grant('rogue_synergy');
-      if (game.rogue.won || game.points >= 1000) grant('rogue_win');
+      if ((game.freeFlipsUsed || 0) >= 5) grant('rogue_free_flips_5');
+      if (game.rogue.won || game.points >= 1500) grant('rogue_win');
       if (game.rogue.endless && game.points >= 2000) grant('rogue_endless');
     }
   }

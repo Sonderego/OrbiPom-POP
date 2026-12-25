@@ -1,13 +1,106 @@
 // 消除！山团团！  Roguelike mode card pool, modifier aggregation, and smart draft engine (DOM-free).
 'use strict';
 
-const ROGUE_WIN_SCORE = 1000;
-const DRAFT_THRESHOLDS = [20, 55, 100, 160, 240, 350, 490, 660, 840];
-const CONTRACT_ROUNDS = new Set([2, 5, 8]); // 0-indexed: 3rd, 6th, 9th drafts
-const ALL_NORMAL_PETS = [1, 2, 3, 4, 5, 6, 7, 8];
-const PET_NAMES = ['', '祀', '洛茜', '莱万汀', '汤汤', '伊冯', '诀', '庄方宜', '提弗洛斯', '管理员'];
+const ROGUE_WIN_SCORE = 1500;
+const DRAFT_THRESHOLDS = [20, 55, 110, 180, 270, 380, 510, 660, 830, 1020, 1230, 1400];
+const CONTRACT_ROUNDS = new Set([2, 5, 8, 11]); // 0-indexed: 3rd, 6th, 9th, 12th drafts
+const ATTACH_CAP = 0.15;
+const roster = typeof module !== 'undefined' && module.exports ? require('./pets.js') : OrbiPets;
+const ALL_NORMAL_PETS = roster.normal;
+const PET_NAMES = roster.names;
 
-// Static definitions of 44 unique cards + dynamic `invite_<id>` partner recruitment contracts (= 45 distinct mechanics).
+// 11 Build Archetypes (used for smart draft weighting, UI badges, and victory titles).
+const ARCHETYPES = Object.freeze({
+  thunder: Object.freeze({ id: 'thunder', name: '雷霆流', title: '金霆贯日', icon: '⚡', pets: [7, 13] }),
+  melt: Object.freeze({ id: 'melt', name: '熔火流', title: '黄昏余烬', icon: '🔥', pets: [3] }),
+  frost: Object.freeze({ id: 'frost', name: '冰封流', title: '永冻领域', icon: '❄️', pets: [5, 10] }),
+  float: Object.freeze({ id: 'float', name: '浮空流', title: '浮空猎手', icon: '🌪️', pets: [8] }),
+  ink: Object.freeze({ id: 'ink', name: '水墨流', title: '墨染山河', icon: '🖌️', pets: [1] }),
+  sword: Object.freeze({ id: 'sword', name: '剑术流', title: '双剑纵横', icon: '⚔️', pets: [12] }),
+  pursuit: Object.freeze({ id: 'pursuit', name: '追击流', title: '血影追猎', icon: '🐺', pets: [2] }),
+  control: Object.freeze({ id: 'control', name: '控场流', title: '极限控场', icon: '🌀', pets: [4, 11] }),
+  resonance: Object.freeze({ id: 'resonance', name: '共鸣流', title: '弦音共振', icon: '🎵', pets: [6, 11] }),
+  wild: Object.freeze({ id: 'wild', name: '百搭流', title: '源石轴心', icon: '🌟', pets: [9] }),
+  risk: Object.freeze({ id: 'risk', name: '高压流', title: '孤峰绝技', icon: '🧘', pets: [] }),
+});
+
+// Archetype mapping for all static cards (keeps card definitions clean and concise).
+const CARD_ARCH = Object.freeze({
+  hold_slot: 'control', hold_warm: 'frost', combo_score: 'resonance', combo_resonate: 'resonance',
+  energy_tank: 'resonance', super_cap: 'thunder', long_run: 'sword', double_salute: 'pursuit', fate_four: 'risk',
+  pet_1: 'ink', pet_2: 'pursuit', pet_3: 'melt', pet_4: 'control', pet_5: 'frost', pet_6: 'resonance',
+  pet_7: 'thunder', pet_8: 'float', pet_9: 'wild', pet_10: 'frost', pet_11: 'resonance', pet_12: 'sword', pet_13: 'thunder',
+  focused_vertical: 'sword', global_vertical: 'sword', cross_resonance: 'sword',
+  full_bloom: 'resonance', slim_squad: 'risk', extreme_compress: 'risk', spotlight: 'pursuit', color_weave: 'resonance',
+  wild_contract: 'wild', wild_bridge: 'wild', wild_vault: 'wild',
+  ice_contract: 'frost', flame_ripple: 'melt', brittle_ice: 'frost', polar_storm: 'frost',
+  ice_museum: 'frost', thermal_rec: 'frost', permafrost_domain: 'frost',
+  nimble_swap: 'ink', swap_master: 'ink', zero_g_party: 'float', gravity_echo: 'float', zero_g_domain: 'float',
+  heat_sweep: 'control', double_sweep: 'control', all_in_sweep: 'control', skill_tempo: 'resonance',
+  free_chain: 'ink', overload_core: 'resonance', emergency_repair: 'control',
+  blade_dance: 'risk', aegis_shield: 'control', high_altitude: 'float', minimalist: 'risk', gambler_glass: 'risk',
+  attach_blast: 'melt', attach_lightning: 'thunder', attach_prism: 'wild', attach_frost: 'frost', attach_gravity: 'control',
+  chain_reaction: 'melt', secondary_ignition: 'melt', storm_protocol: 'thunder', meltdown_protocol: 'melt',
+  evo_1: 'ink', evo_2: 'pursuit', evo_3: 'melt', evo_4: 'control', evo_5: 'frost', evo_6: 'resonance',
+  evo_7: 'thunder', evo_8: 'float', evo_9: 'wild', evo_10: 'frost', evo_11: 'resonance', evo_12: 'sword', evo_13: 'thunder',
+});
+
+// Role classifications for balanced starter squads (<=2 pure support, >=1 direct clear).
+const PURE_SUPPORT_PETS = Object.freeze([1, 6, 8, 11]);
+const DIRECT_CLEAR_PETS = Object.freeze([2, 3, 4, 5, 7, 10, 12, 13]);
+
+// 7 Environment Stages driven by max(scoreStage, dropStage).
+const STAGES = Object.freeze([
+  Object.freeze({ id: 0, roman: 'Ⅰ', name: '初启', score: 0, drops: 0, targetSquad: 5, iceRate: 0, rockRate: 0, rockCap: 0, eventGap: 0, scoreMult: 1.0, desc: '5 位伙伴 · 常规环境' }),
+  Object.freeze({ id: 1, roman: 'Ⅱ', name: '拓荒', score: 100, drops: 45, targetSquad: 6, iceRate: 0, rockRate: 0, rockCap: 0, eventGap: 0, scoreMult: 2.2, desc: '第 6 位伙伴加入 · 得分 ×2.2' }),
+  Object.freeze({ id: 2, roman: 'Ⅲ', name: '寒潮', score: 250, drops: 90, targetSquad: 6, iceRate: 0.03, rockRate: 0, rockCap: 0, eventGap: 0, scoreMult: 3.1, desc: '环境寒潮 · 冰封出现 · 得分 ×3.1' }),
+  Object.freeze({ id: 3, roman: 'Ⅳ', name: '裂隙', score: 450, drops: 140, targetSquad: 7, iceRate: 0.05, rockRate: 0.05, rockCap: 2, eventGap: 0, scoreMult: 4.2, desc: '第 7 位伙伴加入 · 岩石出现 · 得分 ×4.2' }),
+  Object.freeze({ id: 4, roman: 'Ⅴ', name: '过载', score: 700, drops: 195, targetSquad: 7, iceRate: 0.08, rockRate: 0.07, rockCap: 3, eventGap: 14, scoreMult: 5.4, desc: '环境事件开启 · 得分 ×5.4' }),
+  Object.freeze({ id: 5, roman: 'Ⅵ', name: '临界', score: 1000, drops: 250, targetSquad: 8, iceRate: 0.15, rockRate: 0.10, rockCap: 3, eventGap: 12, scoreMult: 6.8, desc: '第 8 位伙伴加入 · 得分 ×6.8' }),
+  Object.freeze({ id: 6, roman: 'Ⅶ', name: '无尽', score: 1500, drops: 320, targetSquad: 8, iceRate: 0.18, rockRate: 0.14, rockCap: 4, eventGap: 10, scoreMult: 8.2, desc: '环境持续升温 · 得分 ×8.2' }),
+]);
+
+function stageFor(points = 0, drops = 0) {
+  let sStage = 0, dStage = 0;
+  for (let i = 1; i < STAGES.length; i++) {
+    if (points >= STAGES[i].score) sStage = i;
+    if (drops >= STAGES[i].drops) dStage = i;
+  }
+  return Math.max(sStage, dStage);
+}
+
+// 6 Environmental Events (telegraphed 3 drops ahead; no back-to-back strong events).
+const ENV_EVENTS = Object.freeze({
+  cold_snap: Object.freeze({ id: 'cold_snap', name: '寒潮', icon: '❄️', strong: false, telegraph: 3, desc: '随机冰封 2 只普通团团' }),
+  falling_rock: Object.freeze({ id: 'falling_rock', name: '落石', icon: '🪨', strong: true, telegraph: 3, desc: '在预警列落下一块岩石' }),
+  energy_overload: Object.freeze({ id: 'energy_overload', name: '能源过载', icon: '⚡', strong: false, telegraph: 3, duration: 3, desc: '接下来 3 投技能消耗 +1' }),
+  signal_jam: Object.freeze({ id: 'signal_jam', name: '信号干扰', icon: '📡', strong: false, telegraph: 3, duration: 3, desc: '接下来 3 投隐藏下一只预告' }),
+  gravity_anomaly: Object.freeze({ id: 'gravity_anomaly', name: '重力异常', icon: '⬆️', strong: true, telegraph: 3, duration: 5, desc: '持续 5 投向上重力，红线翻至底部' }),
+  permafrost: Object.freeze({ id: 'permafrost', name: '冻土扩散', icon: '🧊', strong: false, telegraph: 3, desc: '已有冰封向相邻格扩散' }),
+});
+
+// Scheme C: Innate base ability + exclusive upgrade card catalog for all 13 characters.
+const PET_ABILITIES = Object.freeze({
+  1: Object.freeze({ baseName: '笔意', baseDesc: '消除祀后，下次换位 -1 能量', upgradeName: '起墨', upgradeDesc: '消除祀后，下次换位完全免费（不可自我刷新）' }),
+  2: Object.freeze({ baseName: '血影标记', baseDesc: '消除洛茜标记 1 只剩余洛茜（消除 +3 分）', upgradeName: '燎影时刻', upgradeDesc: '下次自然消除追击标记洛茜及其 1 只相邻团团' }),
+  3: Object.freeze({ baseName: '熔火余温', baseDesc: '每组消除莱万汀随机融化 2 块冰', upgradeName: '黄昏', upgradeDesc: '每消 6 只莱万汀全盘融冰；无冰则赋予爆破附着' }),
+  4: Object.freeze({ baseName: '水龙卷', baseDesc: '消除汤汤卷走最高列露出端 1 只', upgradeName: '呼风唤浪', upgradeDesc: '同时卷走最高 2 列各 1 只露出端团团' }),
+  5: Object.freeze({ baseName: '速冻充能', baseDesc: '消除伊冯后，下次碎冰额外 +1 能量', upgradeName: '冰冰弹·β型', upgradeDesc: '发射 2 枚冰弹优先碎冰消除，无冰击打最高列' }),
+  6: Object.freeze({ baseName: '阵诀·智/意', baseDesc: '低能额外 +1 能量；高能该组得分 ×1.4', upgradeName: '破晦前奏', upgradeDesc: '低能 +2 能量；高能追加清除相邻最多 2 只' }),
+  7: Object.freeze({ baseName: '惊霆诀', baseDesc: '每波含庄方宜获 1 剑，满 3 剑金色落雷清 3 目标', upgradeName: '惊霆无声', upgradeDesc: '满 3 剑金色雷柱贯穿清除整列（优先超线列）' }),
+  8: Object.freeze({ baseName: '逆风借力', baseDesc: '消除提弗洛斯后，下次重力反转 -2 能量', upgradeName: '冰山呼告', upgradeDesc: '消除提弗洛斯后，下次重力反转免费（不可自我刷新）' }),
+  9: Object.freeze({ baseName: '万能百搭', baseDesc: '可替代任意常规角色参与匹配', upgradeName: '构成序列', upgradeDesc: '自然消除后将本组主要常规角色复制为下一手' }),
+  10: Object.freeze({ baseName: '噬冬', baseDesc: '吸 1 冰壳得 1 寒意（无冰 2 组得 1），满 3 爆发', upgradeName: '临终别礼', upgradeDesc: '满 3 寒意释放幻影横斩清除最多冰行/最密行' }),
+  11: Object.freeze({ baseName: '悦心音调', baseDesc: '每波含梨诺获 1 音符，满 2 音符回 2 能量', upgradeName: '闪耀焦点', upgradeDesc: '满音符进入 4 投演唱：前 3 波各 +1 能，首红线 +2s' }),
+  12: Object.freeze({ baseName: '归穹宇', baseDesc: '天生支持陈千语纵向 3+ 连消（纯纵消得分 80%、每 2 次充能 1 次）', upgradeName: '见天河', upgradeDesc: '纵消时向上下各追加 1 格剑气攻击' }),
+  13: Object.freeze({ baseName: '导电', baseDesc: '消除佩丽卡施加导电标记，相邻自然消除触发', upgradeName: '即时协议·闪链', upgradeDesc: '导电触发时蓝白电弧弹射清除附近 2 目标' }),
+});
+
+function standbyPets(pool) {
+  return pool.length >= roster.squadLimit ? [] : ALL_NORMAL_PETS.filter(id => !pool.includes(id));
+}
+
+// Static definitions of 79 unique cards + dynamic `invite_<id>` partner recruitment contracts.
 const STATIC_CARDS = [
   // 1. 基础机制与能量经济 (9)
   {
@@ -20,7 +113,7 @@ const STATIC_CARDS = [
     benefit: '每投一次可暂存一次。空槽收起当前团团，有存货时与它互换。',
     cost: '',
     starter: true,
-    eligible: (r, m) => m.holdLimit === 0,
+    eligible: (r, m) => !m.holdDisabled && m.holdLimit === 0,
   },
   {
     id: 'hold_warm',
@@ -31,7 +124,7 @@ const STATIC_CARDS = [
     icon: '🧤',
     benefit: '每次投放前可用两次暂存。存入冰封团团时立即破冰。',
     cost: '红线倒计时 -0.5 秒',
-    eligible: (r, m) => m.holdLimit >= 1,
+    eligible: (r, m) => !m.holdDisabled && m.holdLimit >= 1 && !r.cards.includes('attach_prism'),
   },
   {
     id: 'combo_score',
@@ -114,64 +207,64 @@ const STATIC_CARDS = [
     eligible: () => true,
   },
 
-  // 2. 九位角色专属应援牌 (9 · 轻融合终末地角色机制)
+  // 2. 十三位角色专属强化牌 (13 · 方案 C 天生基础能力 + 专属强化)
   {
     id: 'pet_1',
-    name: '祀 · 谁都不许扫兴',
+    name: '祀 · 起墨',
     cat: 'pet',
     rarity: 'rare',
     max: 1,
     pet: 1,
-    benefit: '每组含祀的横消 +4 分。下次技能少耗 1 能量，最低耗 1。',
+    benefit: '消除祀后，下一次换位完全免费（不可通过免费换位自我刷新）。',
     cost: '',
     starter: true,
-    eligible: (r, m) => r.pool.includes(1) && !m.allSkillsDisabled,
+    eligible: (r, m) => r.pool.includes(1) && !m.allSkillsDisabled && !m.disabledSkills[0],
   },
   {
     id: 'pet_2',
-    name: '洛茜 · 狼群连斩',
+    name: '洛茜 · 燎影时刻',
     cat: 'pet',
     rarity: 'rare',
     max: 1,
     pet: 2,
-    benefit: '每消 3 只洛茜回 1 能量。换位或连击第 2 波起，每只洛茜再加 3 分。',
+    benefit: '下次任意自然消除时，追击并清除带狼爪标记的洛茜及其 1 只相邻团团。',
     cost: '',
     starter: true,
     eligible: (r) => r.pool.includes(2),
   },
   {
     id: 'pet_3',
-    name: '莱万汀 · 熔火焚灭',
+    name: '莱万汀 · 黄昏',
     cat: 'pet',
     rarity: 'rare',
     max: 1,
     pet: 3,
-    benefit: '累计消除 4 只莱万汀，得 10 分、2 能量，随机破冰最多 2 块。',
-    cost: '清底行消耗 +1',
+    benefit: '每自然消除 6 只莱万汀触发全盘融冰；若当前无冰，则为下一只普通团团赋予爆破附着。',
+    cost: '',
     starter: true,
     eligible: (r) => r.pool.includes(3),
   },
   {
     id: 'pet_4',
-    name: '汤汤 · 大当家水龙卷',
+    name: '汤汤 · 呼风唤浪',
     cat: 'pet',
     rarity: 'rare',
     max: 1,
     pet: 4,
-    benefit: '每组含汤汤的横消 +3 分。每波再卷走最高列顶部 1 只，得 1 分。',
+    benefit: '消除汤汤时，水龙卷同时卷走最高的 2 列各 1 只露出端团团（可随重力方向切换）。',
     cost: '',
     starter: true,
     eligible: (r) => r.pool.includes(4),
   },
   {
     id: 'pet_5',
-    name: '伊冯 · 冰冰弹β型',
+    name: '伊冯 · 冰冰弹·β型',
     cat: 'pet',
     rarity: 'rare',
     max: 1,
     pet: 5,
-    benefit: '未开启冰封时每只伊冯 +2 分。消除伊冯的同一波若破冰，得 5 分和 2 能量。',
-    cost: '若已开冰封则冰封率 +4%',
+    benefit: '消除伊冯后发射 2 枚冰弹，优先摧毁冰封目标及冰壳；无冰时攻击最高列露出端 1 只。',
+    cost: '',
     starter: true,
     eligible: (r) => r.pool.includes(5),
   },
@@ -182,45 +275,121 @@ const STATIC_CARDS = [
     rarity: 'rare',
     max: 1,
     pet: 6,
-    benefit: '消除诀时，能量达到一半则该组分数 ×1.8，低于一半则本波多回 1 能量。',
+    benefit: '能量不足一半时额外回 2 能量；达到一半时除得分加成外，追加清除相邻最多 2 只团团。',
     cost: '',
     starter: true,
     eligible: (r) => r.pool.includes(6),
   },
   {
     id: 'pet_7',
-    name: '庄方宜 · 惊霆青霆剑',
+    name: '庄方宜 · 惊霆无声',
     cat: 'pet',
-    rarity: 'rare',
+    rarity: 'legendary',
     max: 1,
     pet: 7,
-    benefit: '能量上限 +2。消除庄方宜或连击第 2 波起，每波存 1 剑，最多 9 剑。用技能时每剑换 3 分。',
-    cost: '重力反转消耗 +1',
+    benefit: '能量上限 +2。集齐 3 柄青霆剑时，释放金色雷柱清除一整列（优先超线列，可碎冰毁岩）。',
+    cost: '',
     starter: true,
     eligible: (r, m) => r.pool.includes(7) && !m.allSkillsDisabled,
   },
   {
     id: 'pet_8',
-    name: '提弗洛斯 · 浮空猎矢',
+    name: '提弗洛斯 · 冰山呼告',
     cat: 'pet',
     rarity: 'rare',
     max: 1,
     pet: 8,
-    benefit: '重力反转上浮时横消得分 ×1.8。任意一波同时横消至少两组，再得 8 分。',
-    cost: '换位消耗 +1',
+    benefit: '消除提弗洛斯后，下一次重力反转完全免费（不可通过免费反转自我刷新）。',
+    cost: '',
     starter: true,
-    eligible: (r, m) => r.pool.includes(8) && !m.allSkillsDisabled,
+    eligible: (r, m) => r.pool.includes(8) && !m.allSkillsDisabled && !m.disabledSkills[1],
   },
   {
     id: 'pet_9',
-    name: '管理员 · 终末轴心',
+    name: '管理员 · 构成序列',
     cat: 'pet',
     rarity: 'legendary',
     max: 1,
     pet: 9,
-    benefit: '管理员基础概率升至 15%。含管理员的组得分 ×2，横消每只管理员回 1 能量。',
+    benefit: '管理员概率升至 15%。参与自然消除后，将该组主要常规角色复制为下一手牌。',
     cost: '随机增加 1 种常规伙伴。满编时改为自救时间缩短 0.5 秒',
     eligible: (r, m) => m.wild,
+  },
+  {
+    id: 'pet_10',
+    name: '别礼 · 临终别礼',
+    cat: 'pet',
+    rarity: 'rare',
+    max: 1,
+    pet: 10,
+    benefit: '集齐 3 层寒意后释放幻影横斩，清除冰封最多的一行（无冰则清除最拥挤的非空行，可毁岩）。',
+    cost: '',
+    starter: true,
+    eligible: (r) => r.pool.includes(10),
+  },
+  {
+    id: 'pet_11',
+    name: '梨诺 · 闪耀焦点',
+    cat: 'pet',
+    rarity: 'rare',
+    max: 1,
+    pet: 11,
+    benefit: '集满 2 枚音符回 2 能量时进入 4 投演唱：前 3 波自然消除各 +1 能量，首次红线 +2 秒。',
+    cost: '',
+    starter: true,
+    eligible: (r) => r.pool.includes(11),
+  },
+  {
+    id: 'pet_12',
+    name: '陈千语 · 见天河',
+    cat: 'pet',
+    rarity: 'rare',
+    max: 1,
+    pet: 12,
+    benefit: '陈千语纵消时沿本列向上下各追加 1 格剑气攻击（可碎冰毁岩）。',
+    cost: '',
+    starter: true,
+    eligible: (r) => r.pool.includes(12),
+  },
+  {
+    id: 'pet_13',
+    name: '佩丽卡 · 即时协议·闪链',
+    cat: 'pet',
+    rarity: 'rare',
+    max: 1,
+    pet: 13,
+    benefit: '导电标记被相邻自然消除触发时，蓝白色闪电向附近最多 2 个目标弹射清除（可碎冰毁岩）。',
+    cost: '',
+    starter: true,
+    eligible: (r) => r.pool.includes(13),
+  },
+
+  // 2.5 纵向消除路线 (2)
+  {
+    id: 'focused_vertical',
+    name: '定向训练',
+    cat: 'vertical',
+    rarity: 'rare',
+    max: 2,
+    icon: '🗡️',
+    benefit: '随机为队内 1 位尚未具备纵消能力的常规伙伴赋予专属纵向三消（每局最多额外 2 位）。',
+    cost: '获得纵消的伙伴常规抽取权重略降；纯专属纵消得分 80%、每 2 次充能 1 次',
+    eligible: (r, m) =>
+      !m.allVertical &&
+      (r.trainedVerticalPets || []).length < 2 &&
+      r.pool.some((p) => p !== 12 && !m.verticalPets.includes(p)),
+  },
+  {
+    id: 'global_vertical',
+    name: '纵向突破',
+    cat: 'vertical',
+    rarity: 'legendary',
+    contract: true,
+    max: 1,
+    icon: '⚔️',
+    benefit: '全体常规伙伴解锁纵向三消，可构成十字、T 形、L 形消除（交叉点只算一次）。',
+    cost: '随机增援 1 位伙伴（满编时冰封 +8%）；纯全局纵消无基础充能、得分 70%、能力效率减半',
+    eligible: (r, m) => !m.allVertical && !r.cards.includes('slim_squad') && !r.cards.includes('extreme_compress'),
   },
 
   // 3. 伙伴扩编与阵容策略 (4 静态 + 动态邀约 = 5)
@@ -244,7 +413,7 @@ const STATIC_CARDS = [
     icon: '✂️',
     benefit: '随机移除一种常规伙伴，之后不再抽到它。棋盘和预告保持不变。',
     cost: '能量上限 -1，扩容加成合计减半，向上取整且至少保留 1 点加成',
-    eligible: (r) => r.pool.length >= 5,
+    eligible: (r, m) => r.pool.length >= 5 && !m.allVertical,
   },
   {
     id: 'spotlight',
@@ -302,7 +471,7 @@ const STATIC_CARDS = [
     icon: '🏦',
     benefit: '暂存管理员回 2 能量，冷却 3 投。取出后投放，含管理员的横消得分 ×1.5。',
     cost: '管理员出现率 -2%',
-    eligible: (r, m) => m.wild && m.holdLimit >= 1,
+    eligible: (r, m) => !m.holdDisabled && m.wild && m.holdLimit >= 1,
   },
 
   // 5. 寒潮与破冰体系 (6)
@@ -316,7 +485,7 @@ const STATIC_CARDS = [
     contract: true,
     benefit: '每破 1 块冰得 5 分。同一波破冰至少 2 块，再回 1 能量。',
     cost: '开启冰封山团团（14% 概率）',
-    eligible: (r, m) => m.iceRate === 0,
+    eligible: (r) => !r.cards.includes('ice_contract'),
   },
   {
     id: 'flame_ripple',
@@ -385,7 +554,7 @@ const STATIC_CARDS = [
     icon: '✨',
     benefit: '换位少耗 1 能量，还能交换冰封团团。',
     cost: '清底行消耗 +1',
-    eligible: (r, m) => !m.allSkillsDisabled,
+    eligible: (r, m) => !m.allSkillsDisabled && !m.disabledSkills[0],
   },
   {
     id: 'swap_master',
@@ -396,7 +565,7 @@ const STATIC_CARDS = [
     icon: '🔀',
     benefit: '换位引发的所有横消得分 ×2，首次消除返还 2 能量。',
     cost: '重力反转消耗 +1',
-    eligible: (r, m) => !m.allSkillsDisabled,
+    eligible: (r, m) => !m.allSkillsDisabled && !m.disabledSkills[0],
   },
   {
     id: 'zero_g_party',
@@ -407,7 +576,7 @@ const STATIC_CARDS = [
     icon: '🌀',
     benefit: '重力反转少耗 1 能量。上浮和落回引发的横消得分 ×1.8。',
     cost: '换位消耗 +1',
-    eligible: (r, m) => !m.allSkillsDisabled,
+    eligible: (r, m) => !m.allSkillsDisabled && !m.disabledSkills[1],
   },
   {
     id: 'gravity_echo',
@@ -418,7 +587,7 @@ const STATIC_CARDS = [
     icon: '🌌',
     benefit: '重力反转引发至少两波横消，落地后得 15 分并返还 3 能量。',
     cost: '失去「连锁共振」的额外充能',
-    eligible: (r, m) => !m.allSkillsDisabled,
+    eligible: (r, m) => !m.allSkillsDisabled && !m.disabledSkills[1],
   },
   {
     id: 'heat_sweep',
@@ -429,7 +598,7 @@ const STATIC_CARDS = [
     icon: '🧹',
     benefit: '清底行少耗 1 能量。每清掉 3 只，再返还 1 能量。',
     cost: '红线倒计时 -0.5 秒',
-    eligible: (r, m) => !m.allSkillsDisabled,
+    eligible: (r, m) => !m.allSkillsDisabled && !m.disabledSkills[2],
   },
   {
     id: 'double_sweep',
@@ -440,7 +609,7 @@ const STATIC_CARDS = [
     icon: '💥',
     benefit: '清底行一次清掉最下方两行，每只照常计分。',
     cost: '清底行消耗 +2（自动保障能量上限足够释放）',
-    eligible: (r, m) => !m.allSkillsDisabled,
+    eligible: (r, m) => !m.allSkillsDisabled && !m.disabledSkills[2] && !r.cards.includes('all_in_sweep'),
   },
   {
     id: 'skill_tempo',
@@ -524,11 +693,373 @@ const STATIC_CARDS = [
     cost: '随机 1 位待命伙伴入队（满编则 +8% 冰封），且自救时间最多 3.5 秒',
     eligible: () => true,
   },
+
+  // 8. 五种特殊附着解锁牌 (5)
+  {
+    id: 'attach_blast',
+    name: '爆破许可',
+    cat: 'attach',
+    rarity: 'rare',
+    max: 1,
+    icon: '💣',
+    benefit: '解锁爆破附着（基础 5% 概率），落地后引发 3×3 九宫格爆破。',
+    cost: '能量上限 -1',
+    eligible: () => true,
+  },
+  {
+    id: 'attach_lightning',
+    name: '雷电传导',
+    cat: 'attach',
+    rarity: 'rare',
+    max: 1,
+    icon: '⚡',
+    benefit: '解锁雷电附着（基础 5% 概率），落地后沿重力方向贯穿最多 4 格。',
+    cost: '换位消耗 +1',
+    eligible: () => true,
+  },
+  {
+    id: 'attach_prism',
+    name: '棱镜折射',
+    cat: 'attach',
+    rarity: 'rare',
+    max: 1,
+    icon: '🌈',
+    benefit: '解锁棱镜附着（基础 4% 概率），落地时智能变色匹配周围最优消除。',
+    cost: '暂存上限最多 1 次，自救时间 -0.5 秒',
+    eligible: () => true,
+  },
+  {
+    id: 'attach_frost',
+    name: '极寒弹药',
+    cat: 'attach',
+    rarity: 'rare',
+    max: 1,
+    icon: '❄️',
+    benefit: '解锁冰霜附着（基础 5% 概率），落地后触发十字攻击并破冰。',
+    cost: '冰封率 +4%（未开冰封时提前以 6% 开启）',
+    eligible: () => true,
+  },
+  {
+    id: 'attach_gravity',
+    name: '引力奇点',
+    cat: 'attach',
+    rarity: 'rare',
+    max: 1,
+    icon: '🌀',
+    benefit: '解锁引力附着（基础 4% 概率），落地后将同排两侧最近团团拉拢贴合。',
+    cost: '重力反转消耗 +1',
+    eligible: () => true,
+  },
+
+  // 9. 三阶段新增重点机制牌 (5)
+  {
+    id: 'cross_resonance',
+    name: '十字共鸣',
+    cat: 'vertical',
+    rarity: 'legendary',
+    max: 1,
+    icon: '✦',
+    benefit: '横纵交叉消除时，在交叉点追加一次 3×3 九宫格爆破（每投限 1 次）。',
+    cost: '',
+    eligible: (r, m) => m.allVertical || m.verticalPets.length > 0,
+  },
+  {
+    id: 'overload_core',
+    name: '超载核心',
+    cat: 'skill',
+    rarity: 'legendary',
+    max: 1,
+    icon: '☢️',
+    benefit: '满能量发动技能时，本回合自然消除得分 ×1.8、额外 +12 分并随机碎冰/碎岩最多 3 块。',
+    cost: '释放后能量清零',
+    eligible: (r, m) => !m.allSkillsDisabled,
+  },
+  {
+    id: 'emergency_repair',
+    name: '应急维修',
+    cat: 'core',
+    rarity: 'common',
+    max: 1,
+    icon: '🛠️',
+    benefit: '每 6 投自动摧毁 1 块岩石并得 3 分（无岩则融冰 1 块）。',
+    cost: '',
+    eligible: (r, m) => (r.stage || 0) >= 3 || m.rockRisk > 0,
+  },
+  {
+    id: 'chain_reaction',
+    name: '连锁反应',
+    cat: 'attach',
+    rarity: 'legendary',
+    max: 1,
+    icon: '🧨',
+    benefit: '打出 3 Combo 及以上时，赋予下一只普通团团爆破附着（每投限 1 次）。',
+    cost: '触发时 25% 概率落下一块岩石',
+    eligible: (r, m) => m.comboScore || m.attachRates.blast > 0,
+  },
+  {
+    id: 'secondary_ignition',
+    name: '二次点火',
+    cat: 'attach',
+    rarity: 'legendary',
+    max: 1,
+    icon: '🎇',
+    benefit: '爆破附着落地爆炸后，追加一次十字二次爆破（每投限 1 次）。',
+    cost: '爆破附着自然概率 -2%（最低 2%）',
+    eligible: (r, m) => m.attachRates.blast > 0,
+  },
+
+  // 10. 六张改变打法的高风险契约牌 (6)
+  {
+    id: 'extreme_compress',
+    name: '极限压缩',
+    cat: 'squad',
+    rarity: 'legendary',
+    contract: true,
+    max: 1,
+    icon: '🗜️',
+    benefit: '随机移除 2 种常规伙伴（最低留 4 种），大幅提升凑三连与连击效率。',
+    cost: '永久禁用暂存槽',
+    eligible: (r, m) => r.pool.length >= 6 && !m.allVertical,
+  },
+  {
+    id: 'storm_protocol',
+    name: '雷暴协议',
+    cat: 'attach',
+    rarity: 'legendary',
+    contract: true,
+    max: 1,
+    icon: '🌩️',
+    benefit: '雷电附着增至 6 格；所有雷电攻击（庄方宜/佩丽卡/雷电附着）按 100% 计分并 +4 分。',
+    cost: '岩石提前出现且棋盘岩石上限 +1',
+    eligible: (r, m) => m.attachRates.lightning > 0 || r.pool.includes(7) || r.pool.includes(13),
+  },
+  {
+    id: 'zero_g_domain',
+    name: '失重领域',
+    cat: 'skill',
+    rarity: 'legendary',
+    contract: true,
+    max: 1,
+    icon: '🪐',
+    benefit: '重力反转消耗 -2（最低 1），反转自然消除得分 ×2.2 且发动回 1 能量。',
+    cost: '永久禁用清行技能',
+    eligible: (r, m) => !m.allSkillsDisabled && !m.disabledSkills[1] && !m.disabledSkills[2],
+  },
+  {
+    id: 'all_in_sweep',
+    name: '孤注一掷',
+    cat: 'skill',
+    rarity: 'legendary',
+    contract: true,
+    max: 1,
+    icon: '☄️',
+    benefit: '清行升级为清除 3 行且消耗 -1。',
+    cost: '永久禁用换位与重力反转',
+    eligible: (r, m) => !m.allSkillsDisabled && !m.disabledSkills[2] && !r.cards.includes('zero_g_domain'),
+  },
+  {
+    id: 'permafrost_domain',
+    name: '极寒领域',
+    cat: 'ice',
+    rarity: 'legendary',
+    contract: true,
+    max: 1,
+    icon: '🏔️',
+    benefit: '每次破冰额外 +4 分，单波破冰 ≥2 块时追加冰霜冲击高列。',
+    cost: '冰封率升至至少 24%（上限 40%）',
+    eligible: (r, m) => m.iceRate > 0 || r.pool.includes(5) || r.pool.includes(10),
+  },
+  {
+    id: 'meltdown_protocol',
+    name: '熔毁协议',
+    cat: 'attach',
+    rarity: 'legendary',
+    contract: true,
+    max: 1,
+    icon: '🌋',
+    benefit: '爆破附着外扩 4 格，爆破与莱万汀「黄昏」各额外 +8 分。',
+    cost: '能量上限 -2',
+    eligible: (r, m) => m.attachRates.blast > 0 || r.pool.includes(3),
+  },
+
+  // 11. 十三位角色传奇进化牌 (13 · 满足两张前置牌后解锁候选)
+  {
+    id: 'evo_1',
+    name: '祀 · 墨魂映照',
+    cat: 'evolution',
+    rarity: 'legendary',
+    isEvolution: true,
+    max: 1,
+    pet: 1,
+    requires: ['pet_1', 'swap_master'],
+    benefit: '免费换位触发自然消除后，将附近 1 只普通团团转化为本波主要角色。',
+    cost: '',
+  },
+  {
+    id: 'evo_2',
+    name: '洛茜 · 利爪奇袭',
+    cat: 'evolution',
+    rarity: 'legendary',
+    isEvolution: true,
+    max: 1,
+    pet: 2,
+    requires: ['pet_2', 'combo_resonate'],
+    benefit: '单次操作达成 3 Combo 时，追加一次双目标狼爪追击。',
+    cost: '',
+  },
+  {
+    id: 'evo_3',
+    name: '莱万汀 · 黄昏余烬',
+    cat: 'evolution',
+    rarity: 'legendary',
+    isEvolution: true,
+    max: 1,
+    pet: 3,
+    requires: ['pet_3', 'attach_blast'],
+    benefit: '触发「黄昏」后，在棋盘最密集处追加一次 3×3 九宫格爆破。',
+    cost: '',
+  },
+  {
+    id: 'evo_4',
+    name: '汤汤 · 大当家盯着呢！',
+    cat: 'evolution',
+    rarity: 'legendary',
+    isEvolution: true,
+    max: 1,
+    pet: 4,
+    requires: ['pet_4', 'aegis_shield'],
+    benefit: '出现超线列时立刻对该列额外释放一次水龙卷自救（每 15 投限 1 次）。',
+    cost: '',
+  },
+  {
+    id: 'evo_5',
+    name: '伊冯 · 速冻仔',
+    cat: 'evolution',
+    rarity: 'legendary',
+    isEvolution: true,
+    max: 1,
+    pet: 5,
+    requires: ['pet_5', 'attach_frost'],
+    benefit: '每累计碎冰 6 块，自动赋予下一只普通团团冰霜附着。',
+    cost: '',
+  },
+  {
+    id: 'evo_6',
+    name: '诀 · 破晦',
+    cat: 'evolution',
+    rarity: 'legendary',
+    isEvolution: true,
+    max: 1,
+    pet: 6,
+    requires: ['pet_6', 'color_weave'],
+    benefit: '消除诀时每完成 1 次智/意形态切换积 1 层阵诀，满 3 层在最拥挤处触发 3×3 清除。',
+    cost: '',
+  },
+  {
+    id: 'evo_7',
+    name: '庄方宜 · 天理合真',
+    cat: 'evolution',
+    rarity: 'legendary',
+    isEvolution: true,
+    max: 1,
+    pet: 7,
+    requires: ['pet_7', 'attach_lightning'],
+    benefit: '「惊霆无声」整列金色雷击时，向左右相邻两列各追加 2 格金色雷击。',
+    cost: '',
+  },
+  {
+    id: 'evo_8',
+    name: '提弗洛斯 · 浮空猎矢',
+    cat: 'evolution',
+    rarity: 'legendary',
+    isEvolution: true,
+    max: 1,
+    pet: 8,
+    requires: ['pet_8', 'zero_g_party'],
+    benefit: '免费重力反转期间自然消除时，额外落下 3 枚猎矢清除高处目标。',
+    cost: '',
+  },
+  {
+    id: 'evo_9',
+    name: '管理员 · 源石共鸣',
+    cat: 'evolution',
+    rarity: 'legendary',
+    isEvolution: true,
+    max: 1,
+    pet: 9,
+    requires: ['pet_9', 'wild_bridge'],
+    benefit: '管理员桥接两种角色消除时，以管理员位置为中心追加十字 5 格清除。',
+    cost: '',
+  },
+  {
+    id: 'evo_10',
+    name: '别礼 · 严霜之舞',
+    cat: 'evolution',
+    rarity: 'legendary',
+    isEvolution: true,
+    max: 1,
+    pet: 10,
+    requires: ['pet_10', 'ice_contract'],
+    benefit: '「临终别礼」横斩后留下幻影，下一波自然消除追加清除最多 3 只冰封/高列目标。',
+    cost: '',
+  },
+  {
+    id: 'evo_11',
+    name: '梨诺 · 安可演出',
+    cat: 'evolution',
+    rarity: 'legendary',
+    isEvolution: true,
+    max: 1,
+    pet: 11,
+    requires: ['pet_11', 'combo_score'],
+    benefit: '演唱期间达成 3 Combo 时，演唱延长 +2 投且回能次数 +2（同段演唱限延长 1 次）。',
+    cost: '',
+  },
+  {
+    id: 'evo_12',
+    name: '陈千语 · 冽风霜',
+    cat: 'evolution',
+    rarity: 'legendary',
+    isEvolution: true,
+    max: 1,
+    pet: 12,
+    requires: ['pet_12', 'focused_vertical'],
+    benefit: '陈千语纵向四消或以上时，触发双剑交叉十字斩（每方向延伸 2 格，可碎冰毁岩）。',
+    cost: '',
+  },
+  {
+    id: 'evo_13',
+    name: '佩丽卡 · 循环协议',
+    cat: 'evolution',
+    rarity: 'legendary',
+    isEvolution: true,
+    max: 1,
+    pet: 13,
+    requires: ['pet_13', 'super_cap'],
+    benefit: '导电闪链弹射增至 4 目标；若庄方宜在队，每次闪链额外补充 1 柄青霆剑。',
+    cost: '',
+  },
 ];
+
+function evolutionReady(card, cards) {
+  if (!card?.isEvolution) return false;
+  const hasAll = (reqs) => Array.isArray(reqs) && reqs.every((id) => cards.includes(id));
+  return hasAll(card.requires) || hasAll(card.altRequires);
+}
+
+for (const card of STATIC_CARDS) {
+  card.arch = CARD_ARCH[card.id] || 'resonance';
+  if (card.isEvolution && !card.eligible) {
+    card.eligible = (r) => evolutionReady(card, r.cards || []);
+  }
+}
+
+const EVOLUTION_CARDS = STATIC_CARDS.filter((c) => c.isEvolution);
 
 const STATIC_BY_ID = Object.fromEntries(STATIC_CARDS.map((c) => [c.id, c]));
 
 function makeInviteCard(petId) {
+  if (!ALL_NORMAL_PETS.includes(petId)) return null;
   const name = PET_NAMES[petId] || '伙伴';
   return {
     id: 'invite_' + petId,
@@ -539,21 +1070,22 @@ function makeInviteCard(petId) {
     pet: petId,
     invitePet: petId,
     contract: true,
-    benefit: '能量上限 +3、立刻恢复 4 能量、消除分加成 +30%，并解锁「' + name + '」专属应援牌',
+    benefit: '能量上限 +3、立刻恢复 4 能量、消除分加成 +30%' +
+      (STATIC_BY_ID['pet_' + petId] ? '，并解锁「' + name + '」专属应援牌' : '。'),
     cost: '「' + name + '」加入发牌池（常规种类 +1）',
-    eligible: (r) => !r.pool.includes(petId),
+    eligible: (r) => standbyPets(r.pool).includes(petId),
   };
 }
 
-function getCard(id) {
-  if (Object.hasOwn(STATIC_BY_ID, id)) return STATIC_BY_ID[id];
-  const m = /^invite_([1-8])$/.exec(String(id || ''));
-  if (m) return makeInviteCard(Number(m[1]));
-  return null;
+function isInviteId(id) {
+  return typeof id === 'string' && id.startsWith('invite_') &&
+    ALL_NORMAL_PETS.some(p => id === 'invite_' + p);
 }
 
-function isInviteId(id) {
-  return /^invite_([1-8])$/.test(String(id || ''));
+function getCard(id) {
+  if (typeof id !== 'string') return null;
+  if (Object.hasOwn(STATIC_BY_ID, id)) return STATIC_BY_ID[id];
+  return isInviteId(id) ? makeInviteCard(Number(id.slice(7))) : null;
 }
 
 function cardCount(cards, id) {
@@ -567,9 +1099,9 @@ function nextDraftThreshold(draftCount, scale = 1) {
   if (draftCount < DRAFT_THRESHOLDS.length) {
     base = DRAFT_THRESHOLDS[draftCount];
   } else {
-    // Endless milestones after 1000-pt victory: 1300, 1700, 2200, 2800, 3500, 4200...
+    // Endless milestones after 1500-pt victory: 1800, 2200, 2700, 3300, 4000...
     const k = draftCount - DRAFT_THRESHOLDS.length;
-    let score = 1300;
+    let score = 1800;
     for (let i = 0; i < k; i++) score += Math.min(700, 400 + i * 100);
     base = score;
   }
@@ -577,7 +1109,7 @@ function nextDraftThreshold(draftCount, scale = 1) {
 }
 
 function isContractRound(draftCount) {
-  return CONTRACT_ROUNDS.has(draftCount) || (draftCount >= 11 && (draftCount - 8) % 3 === 0);
+  return CONTRACT_ROUNDS.has(draftCount) || (draftCount >= 14 && (draftCount - 11) % 3 === 0);
 }
 
 function buildModifiers(rogue) {
@@ -587,6 +1119,13 @@ function buildModifiers(rogue) {
   const pool = rogue.pool && rogue.pool.length ? rogue.pool : [1, 2, 3, 4, 5];
 
   const allSkillsDisabled = has('minimalist');
+  const zeroGDomain = has('zero_g_domain');
+  const allInSweep = has('all_in_sweep');
+  const disabledSkills = [
+    allSkillsDisabled || allInSweep,
+    allSkillsDisabled || allInSweep,
+    allSkillsDisabled || zeroGDomain,
+  ];
   const slim = has('slim_squad');
   const scaleCapGain = (v) => (slim ? Math.max(1, Math.ceil(v / 2)) : v);
 
@@ -604,53 +1143,73 @@ function buildModifiers(rogue) {
   if (slim) cap -= 1;
   if (has('spotlight')) cap -= 1;
   if (has('brittle_ice')) cap -= 1;
+  if (has('attach_blast')) cap -= 1;
+  if (has('meltdown_protocol')) cap -= 2;
   cap = Math.max(5, Math.min(16, cap));
+
+  // Environment stage
+  const stage = Math.max(0, Math.min(STAGES.length - 1, rogue.stage || 0));
+  const stageDef = STAGES[stage];
+  const energyOverload = rogue.activeEvent?.type === 'energy_overload';
+  const signalJammed = rogue.activeEvent?.type === 'signal_jam';
+  const gravityAnomaly = rogue.activeEvent?.type === 'gravity_anomaly';
 
   // Base skill costs [swap, flip, clear]
   let c1 = 3,
     c2 = 4,
     c3 = 7;
   if (has('super_cap')) c1 += 1;
-  if (has('pet_8')) c1 += 1;
   if (has('zero_g_party')) c1 += 1;
   if (has('nimble_swap')) c1 -= 1;
+  if (has('attach_lightning')) c1 += 1;
 
-  if (has('pet_7')) c2 += 1;
   if (has('swap_master')) c2 += 1;
   if (has('zero_g_party')) c2 -= 1;
+  if (has('attach_gravity')) c2 += 1;
+  if (zeroGDomain) c2 -= 2;
 
-  if (has('pet_3')) c3 += 1;
   if (has('ice_museum')) c3 += 1;
   if (has('nimble_swap')) c3 += 1;
   if (has('high_altitude')) c3 += 1;
   if (has('heat_sweep')) c3 -= 1;
   if (has('double_sweep')) c3 += 2;
+  if (allInSweep) c3 -= 1;
+
+  if (energyOverload) {
+    c1 += 1;
+    c2 += 1;
+    c3 += 1;
+  }
 
   c1 = Math.max(1, c1);
   c2 = Math.max(1, c2);
   c3 = Math.max(1, c3);
 
   // Double sweep guarantees enough cap to fire; general safety clamps every enabled skill <= cap.
-  if (has('double_sweep') && cap < c3) cap = Math.min(16, c3);
+  if (has('double_sweep') && !disabledSkills[2] && cap < c3) cap = Math.min(16, c3);
   c1 = Math.min(cap, c1);
   c2 = Math.min(cap, c2);
   c3 = Math.min(cap, c3);
 
-  // Dynamic single-use discounts (祀 & 连携免费轴)
-  let eff1 = c1,
-    eff2 = c2,
-    eff3 = c3;
-  if (rogue.freeSkill) {
-    eff1 = eff2 = eff3 = 0;
-  } else if (rogue.nextSkillDiscount > 0) {
-    eff1 = Math.max(1, c1 - 1);
-    eff2 = Math.max(1, c2 - 1);
-    eff3 = Math.max(1, c3 - 1);
-  }
+  // Dynamic single-use free charges & discounts (dedicated free charges take priority over freeSkill)
+  const swapFree = !!(rogue.freeSwap || rogue.freeSkill);
+  const flipFree = !!(rogue.freeFlip || rogue.freeSkill);
+  const clearFree = !!rogue.freeSkill;
+  const eff1 = swapFree
+    ? 0
+    : Math.max(1, c1 - Math.max(rogue.swapDiscount || 0, rogue.nextSkillDiscount > 0 ? 1 : 0));
+  const eff2 = flipFree
+    ? 0
+    : Math.max(1, c2 - Math.max(rogue.flipDiscount || 0, rogue.nextSkillDiscount > 0 ? 1 : 0));
+  const eff3 = clearFree ? 0 : Math.max(1, c3 - (rogue.nextSkillDiscount > 0 ? 1 : 0));
 
+  const holdDisabled = has('extreme_compress');
   let holdLimit = 0;
-  if (has('hold_slot') || has('minimalist')) holdLimit = 1;
-  if (has('hold_warm')) holdLimit = 2;
+  if (!holdDisabled) {
+    if (has('hold_slot') || has('minimalist')) holdLimit = 1;
+    if (has('hold_warm')) holdLimit = 2;
+    if (has('attach_prism')) holdLimit = Math.min(holdLimit, 1);
+  }
 
   let comboScoreMult = 0;
   if (has('combo_score') || has('minimalist')) comboScoreMult = 1;
@@ -663,16 +1222,40 @@ function buildModifiers(rogue) {
     if (has('wild_vault')) wildRate = Math.max(0.05, wildRate - 0.02);
   }
 
-  let iceRate = 0;
-  if (has('ice_contract')) iceRate = 0.14;
+  const permafrostDomain = has('permafrost_domain');
+  let iceRate = stageDef.iceRate;
+  if (has('ice_contract')) iceRate = Math.max(iceRate, 0.14);
   if (rogue.extraIce > 0) iceRate += rogue.extraIce;
+  if (has('attach_frost')) iceRate = iceRate > 0 ? iceRate + 0.04 : 0.06;
   if (iceRate > 0) {
     if (has('pet_5')) iceRate += 0.04;
     if (has('flame_ripple')) iceRate += 0.06;
     if (has('brittle_ice')) iceRate += 0.05;
     if (has('polar_storm')) iceRate = Math.max(iceRate, 0.26);
-    iceRate = Math.min(0.35, iceRate);
+    if (permafrostDomain) iceRate = Math.max(iceRate, 0.24);
+    iceRate = Math.min(permafrostDomain ? 0.40 : 0.35, iceRate);
+  } else if (permafrostDomain) {
+    iceRate = 0.24;
   }
+
+  // Special attachment rates normalized to shared 15% cap.
+  const rawAttach = {
+    blast: has('attach_blast') ? (has('secondary_ignition') ? 0.05 : 0.09) : 0,
+    lightning: has('attach_lightning') ? 0.09 : 0,
+    prism: has('attach_prism') ? 0.08 : 0,
+    frost: has('attach_frost') ? 0.09 : 0,
+    gravity: has('attach_gravity') ? 0.08 : 0,
+  };
+  const rawTotal = Object.values(rawAttach).reduce((a, b) => a + b, 0);
+  const attachScale = rawTotal > ATTACH_CAP ? ATTACH_CAP / rawTotal : 1;
+  const attachRates = {
+    blast: rawAttach.blast * attachScale,
+    lightning: rawAttach.lightning * attachScale,
+    prism: rawAttach.prism * attachScale,
+    frost: rawAttach.frost * attachScale,
+    gravity: rawAttach.gravity * attachScale,
+  };
+  const totalAttachRate = Math.min(ATTACH_CAP, rawTotal);
 
   let overflowLimitMs = 5000;
   if (has('hold_warm')) overflowLimitMs -= 500;
@@ -681,30 +1264,53 @@ function buildModifiers(rogue) {
   if (has('wild_bridge')) overflowLimitMs -= 500;
   if (has('heat_sweep')) overflowLimitMs -= 500;
   if (has('blade_dance')) overflowLimitMs -= 500;
+  if (has('attach_prism')) overflowLimitMs -= 500;
   if (rogue.extraRedPenaltyMs) overflowLimitMs -= rogue.extraRedPenaltyMs;
   if (has('gambler_glass')) overflowLimitMs = Math.min(overflowLimitMs, 3500);
   overflowLimitMs = Math.max(3000, overflowLimitMs);
+  overflowLimitMs += rogue.linuoRescueBonusMs || 0;
 
-  // Multiplicative global score scaling
-  let scoreMult = 1;
+  // Vertical match policy
+  const allVertical = has('global_vertical') || !!rogue.allVertical;
+  const trainedVerticalPets = (rogue.trainedVerticalPets || []).slice();
+  const verticalSet = new Set(rogue.verticalPets || []);
+  if (pool.includes(12)) verticalSet.add(12);
+  for (const p of trainedVerticalPets) verticalSet.add(p);
+  const verticalPets = [...verticalSet].filter((p) => ALL_NORMAL_PETS.includes(p));
+
+  // Multiplicative global score scaling (stage risk-reward ramp + cards; Stage Ⅰ = 1.0)
+  let scoreMult = stageDef.scoreMult || 1;
   scoreMult *= 1 + inviteCount * 0.3;
-  if (has('full_bloom') && pool.length >= 8) scoreMult *= 1.25;
+  if (has('full_bloom') && pool.length >= roster.squadLimit) scoreMult *= 1.25;
   if (has('minimalist')) scoreMult *= 2.2;
   if (has('gambler_glass')) scoreMult *= 1.5;
 
   const comboBonus =
     has('combo_resonate') && !has('gravity_echo') && !has('free_chain');
 
-  const petCardsCount = cards.filter((id) => /^pet_[1-9]$/.test(id)).length;
+  const petCardsCount = cards.filter(id => STATIC_BY_ID[id]?.cat === 'pet').length;
+  const stormProtocol = has('storm_protocol');
+  const chainReaction = has('chain_reaction');
 
   return {
     pool,
     types: pool.length,
+    stage,
+    stageDef,
+    energyOverload,
+    signalJammed,
+    gravityAnomaly,
+    allVertical,
+    verticalPets,
+    trainedVerticalPets,
     cap,
     baseCosts: [c1, c2, c3],
     costs: [eff1, eff2, eff3],
-    disabledSkills: [allSkillsDisabled, allSkillsDisabled, allSkillsDisabled],
+    swapFree,
+    flipFree,
+    disabledSkills,
     allSkillsDisabled,
+    holdDisabled,
     holdLimit,
     hold: holdLimit > 0,
     holdMeltsIce: has('hold_warm'),
@@ -715,6 +1321,8 @@ function buildModifiers(rogue) {
     wild,
     wildRate,
     iceRate,
+    attachRates,
+    totalAttachRate,
     overflowLimitMs,
     scoreMult,
     overflowEnergyToScore: has('super_cap') ? 5 : 0,
@@ -724,7 +1332,7 @@ function buildModifiers(rogue) {
     thresholdScale: has('fate_four') ? 1.1 : 1,
     singleMatchPenalty:
       (has('combo_resonate') ? 1 : 0) + (has('polar_storm') ? 1 : 0),
-    // Pet powers
+    // Pet upgrade powers (all 13 active characters)
     pet1: has('pet_1'),
     pet2: has('pet_2'),
     pet3: has('pet_3'),
@@ -734,6 +1342,24 @@ function buildModifiers(rogue) {
     pet7: has('pet_7'),
     pet8: has('pet_8'),
     pet9: has('pet_9'),
+    pet10: has('pet_10'),
+    pet11: has('pet_11'),
+    pet12: has('pet_12'),
+    pet13: has('pet_13'),
+    // 13 Legendary evolutions
+    evo1: has('evo_1'),
+    evo2: has('evo_2'),
+    evo3: has('evo_3'),
+    evo4: has('evo_4'),
+    evo5: has('evo_5'),
+    evo6: has('evo_6'),
+    evo7: has('evo_7'),
+    evo8: has('evo_8'),
+    evo9: has('evo_9'),
+    evo10: has('evo_10'),
+    evo11: has('evo_11'),
+    evo12: has('evo_12'),
+    evo13: has('evo_13'),
     petCardsCount,
     // Squad & color
     fullBloomBonus: has('full_bloom') ? Math.max(0, pool.length - 5) * 3 : 0,
@@ -743,22 +1369,37 @@ function buildModifiers(rogue) {
     wildBridge: has('wild_bridge'),
     wildVault: has('wild_vault'),
     // Ice extras
-    iceBreakScore: (has('ice_contract') ? 5 : 0) + (has('flame_ripple') ? 2 : 0),
+    iceBreakScore: (has('ice_contract') ? 5 : 0) + (has('flame_ripple') ? 2 : 0) + (permafrostDomain ? 4 : 0),
     iceBreakEnergy: has('ice_contract'),
     iceNineGrid: has('flame_ripple'),
     iceInstantClear: has('brittle_ice'),
     polarStorm: has('polar_storm'),
     iceMuseum: has('ice_museum'),
     thermalRec: has('thermal_rec'),
+    permafrostDomain,
     // Skill extras
     swapFrozenAllowed: has('nimble_swap'),
     swapMaster: has('swap_master'),
     zeroGParty: has('zero_g_party'),
     gravityEcho: has('gravity_echo'),
+    zeroGDomain,
     heatSweep: has('heat_sweep'),
-    clearRowsCount: has('double_sweep') ? 2 : 1,
+    clearRowsCount: allInSweep ? 3 : has('double_sweep') ? 2 : 1,
+    allInSweep,
     skillTempo: has('skill_tempo'),
     freeChain: has('free_chain'),
+    overloadCore: has('overload_core'),
+    emergencyRepair: has('emergency_repair'),
+    // Vertical & Attachment extras
+    crossResonance: has('cross_resonance'),
+    chainReaction,
+    secondaryIgnition: has('secondary_ignition'),
+    stormProtocol,
+    meltdownProtocol: has('meltdown_protocol'),
+    lightningRange: stormProtocol ? 6 : 4,
+    blastExpanded: has('meltdown_protocol'),
+    rockRisk: (stormProtocol ? 1 : 0) + (chainReaction ? 1 : 0),
+    rockCapBonus: stormProtocol ? 1 : 0,
     // Risk & shield
     bladeDance: has('blade_dance'),
     aegisShield: has('aegis_shield'),
@@ -774,8 +1415,9 @@ function previewChanges(rogue, id) {
   const card = getCard(id);
   if (card.invitePet) next.pool.push(card.invitePet);
   if (id === 'slim_squad') next.pool.pop(); // Only pool size affects the figures below.
-  if (['gambler_glass', 'wild_contract', 'pet_9'].includes(id)) {
-    const standby = ALL_NORMAL_PETS.find((pet) => !next.pool.includes(pet));
+  if (id === 'extreme_compress') while (next.pool.length > 4 && next.pool.length > rogue.pool.length - 2) next.pool.pop();
+  if (['gambler_glass', 'wild_contract', 'pet_9', 'global_vertical'].includes(id)) {
+    const standby = standbyPets(next.pool)[0];
     if (standby) next.pool.push(standby);
     else if (id === 'pet_9') next.extraRedPenaltyMs = (next.extraRedPenaltyMs || 0) + 500;
     else next.extraIce = (next.extraIce || 0) + 0.08;
@@ -787,14 +1429,103 @@ function previewChanges(rogue, id) {
   }
   if (!after.allSkillsDisabled) {
     compare('能量上限', before.cap, after.cap);
-    ['换位', '反转', '清行'].forEach((name, i) =>
-      compare(name, before.baseCosts[i], after.baseCosts[i], ' 能量'));
+    ['换位', '反转', '清行'].forEach((name, i) => {
+      if (after.disabledSkills[i] && !before.disabledSkills[i]) changes.push(name + ' 禁用');
+      else if (!after.disabledSkills[i]) compare(name, before.baseCosts[i], after.baseCosts[i], ' 能量');
+    });
   }
   compare('自救', before.overflowLimitMs / 1000, after.overflowLimitMs / 1000, ' 秒');
   compare('百搭', Math.round(before.wildRate * 100), Math.round(after.wildRate * 100), '%');
   compare('冰封', Math.round(before.iceRate * 100), Math.round(after.iceRate * 100), '%');
+  compare('附着', Math.round(before.totalAttachRate * 100), Math.round(after.totalAttachRate * 100), '%');
   compare('倍率', +before.scoreMult.toFixed(2), +after.scoreMult.toFixed(2), ' 倍');
+  if (id === 'global_vertical' && !before.allVertical) changes.push('纵消 全局开启');
+  if (id === 'focused_vertical') changes.push('纵消 +1 伙伴');
+  if (id === 'extreme_compress') changes.push('暂存 禁用');
+  if (card.isEvolution) changes.push('✨ 传奇进化');
   return changes;
+}
+
+function analyzeBuild(rogue) {
+  const cards = rogue.cards || [];
+  const pool = rogue.pool || [];
+  const scores = {};
+  for (const id of Object.keys(ARCHETYPES)) scores[id] = 0;
+
+  for (const pet of pool) {
+    for (const [id, arch] of Object.entries(ARCHETYPES)) {
+      if (arch.pets.includes(pet)) scores[id] += 1;
+    }
+  }
+  if (cards.includes('wild_contract')) scores.wild += 2;
+  for (const cid of cards) {
+    const c = getCard(cid);
+    if (!c || !c.arch || !ARCHETYPES[c.arch]) continue;
+    scores[c.arch] = (scores[c.arch] || 0) + (c.isEvolution ? 4 : c.cat === 'pet' ? 3 : c.contract ? 2 : 1.5);
+  }
+  const ranked = Object.entries(scores)
+    .filter(([id, v]) => ARCHETYPES[id] && v > 0)
+    .sort((a, b) => b[1] - a[1]);
+  const primary = ranked.length ? ARCHETYPES[ranked[0][0]] : ARCHETYPES.resonance;
+  const tags = ranked.slice(0, 2).map(([id]) => ARCHETYPES[id]);
+
+  const readyEvolutions = [];
+  const nearEvolutions = [];
+  for (const evo of EVOLUTION_CARDS) {
+    if (cards.includes(evo.id)) continue;
+    if (evolutionReady(evo, cards)) {
+      readyEvolutions.push(evo);
+      continue;
+    }
+    const sets = [evo.requires, ...(evo.altRequires ? [evo.altRequires] : [])];
+    for (const reqs of sets) {
+      const owned = reqs.filter((id) => cards.includes(id));
+      const missing = reqs.filter((id) => !cards.includes(id));
+      if (owned.length === 1 && missing.length === 1) {
+        nearEvolutions.push({ evo, owned, missing, reqs });
+        break;
+      }
+    }
+  }
+  return { primary, tags, scores, readyEvolutions, nearEvolutions };
+}
+
+function cardSynergies(rogue, id) {
+  const card = getCard(id);
+  if (!card) return { arch: null, compareLine: '', recipeLine: '', synergyNotes: [], unlocksEvo: [] };
+  const cards = rogue.cards || [];
+  const arch = ARCHETYPES[card.arch] || null;
+  let compareLine = '';
+  if (card.cat === 'pet' && card.pet && PET_ABILITIES[card.pet]) {
+    const ab = PET_ABILITIES[card.pet];
+    compareLine = ab.baseName + ' → ' + ab.upgradeName;
+  }
+  let recipeLine = '';
+  if (card.isEvolution) {
+    recipeLine = '合成：' + card.requires.map((rid) => getCard(rid)?.name || rid).join(' ＋ ');
+    if (card.altRequires) {
+      recipeLine += '（或 ' + card.altRequires.map((rid) => getCard(rid)?.name || rid).join(' ＋ ') + '）';
+    }
+  }
+  const unlocksEvo = [];
+  const synergyNotes = [];
+  for (const evo of EVOLUTION_CARDS) {
+    if (cards.includes(evo.id)) continue;
+    const sets = [evo.requires, ...(evo.altRequires ? [evo.altRequires] : [])];
+    for (const reqs of sets) {
+      if (!reqs.includes(id)) continue;
+      const other = reqs.filter((rid) => rid !== id);
+      if (other.every((rid) => cards.includes(rid))) {
+        unlocksEvo.push(evo.name);
+        synergyNotes.push('可解锁进化：' + evo.name);
+      } else {
+        const otherNames = other.map((rid) => getCard(rid)?.name || rid).join('＋');
+        synergyNotes.push('联动 ' + otherNames + ' → ' + evo.name);
+      }
+      break;
+    }
+  }
+  return { arch, compareLine, recipeLine, synergyNotes: synergyNotes.slice(0, 2), unlocksEvo };
 }
 
 function candidateList(rogue, mods) {
@@ -805,27 +1536,37 @@ function candidateList(rogue, mods) {
     if (card.eligible && !card.eligible(rogue, mods)) continue;
     list.push(card);
   }
-  for (const petId of ALL_NORMAL_PETS) {
-    if (!rogue.pool.includes(petId) && !cards.includes('invite_' + petId)) {
+  for (const petId of standbyPets(rogue.pool)) {
+    if (!cards.includes('invite_' + petId)) {
       list.push(makeInviteCard(petId));
     }
   }
   return list;
 }
 
-function weightOf(card, round, isContract) {
+function weightOf(card, round, isContract, analysis = null, stage = 0) {
+  if (card.isEvolution) return 9.0;
+  let w;
   if (isContract) {
-    if (card.invitePet) return 2.2;
-    if (card.id === 'wild_contract' || card.id === 'ice_contract') return 3.2;
-    return 2.0;
+    if (card.invitePet) w = 2.0;
+    else if (card.id === 'wild_contract' || card.id === 'ice_contract' || card.id === 'global_vertical') w = 3.0;
+    else w = 2.2;
+  } else if (round === 0 && card.starter) {
+    w = 3.6;
+  } else if (card.rarity === 'common') {
+    w = round <= 2 ? 3.0 : 1.5;
+  } else if (card.rarity === 'rare') {
+    w = round === 0 ? 1.8 : 2.6;
+  } else {
+    w = round <= 1 ? 0.35 : round <= 4 ? 1.0 : 2.2;
   }
-  if (round === 0 && card.starter) return 3.6;
-  if (card.rarity === 'common') return round <= 2 ? 3.0 : 1.7;
-  if (card.rarity === 'rare') return round === 0 ? 1.8 : 2.6;
-  // legendary
-  if (round <= 1) return 0.35;
-  if (round <= 4) return 1.0;
-  return 2.1;
+  if (analysis) {
+    if (analysis.nearEvolutions.some((ne) => ne.missing.includes(card.id))) w *= 2.4;
+    if (analysis.tags.some((t) => t.id === card.arch)) w *= 1.7;
+  }
+  if (['double_salute', 'combo_resonate', 'wild_bridge', 'thermal_rec', 'long_run', 'wild_vault'].includes(card.id)) w *= 1.85;
+  if (stage >= 3 && card.id === 'emergency_repair') w *= 1.4;
+  return w;
 }
 
 function pickWeighted(items, weights, rng) {
@@ -842,6 +1583,7 @@ function pickWeighted(items, weights, rng) {
 
 function rollOffer(rogue, rng, excludeIds = []) {
   const mods = buildModifiers(rogue);
+  const analysis = analyzeBuild(rogue);
   const count = mods.draftChoices;
   const round = rogue.draftCount;
   const contract = isContractRound(round);
@@ -859,26 +1601,34 @@ function rollOffer(rogue, rng, excludeIds = []) {
   const takeFrom = (subset) => {
     const valid = subset.filter((c) => !chosen.some((x) => x.id === c.id));
     if (!valid.length) return false;
-    // Prevent offering two separate invite cards at once unless it is a contract round with few options.
+    // Prevent offering two separate invite cards at once unless few options exist.
     const filtered = valid.filter((c) => {
       if (!c.invitePet) return true;
-      const inviteInChosen = chosen.filter((x) => x.invitePet).length;
-      return inviteInChosen < (contract ? 1 : 1);
+      return chosen.filter((x) => x.invitePet).length < 1;
     });
     const source = filtered.length ? filtered : valid;
-    const weights = source.map((c) => weightOf(c, round, contract));
+    const weights = source.map((c) => weightOf(c, round, contract, analysis, mods.stage));
     const idx = pickWeighted(source, weights, rng);
     chosen.push(source[idx]);
     return true;
   };
 
-  // Guaranteed slot rules per round pacing:
-  if (round === 0 && !contract) {
-    takeFrom(work.filter((c) => c.starter));
-  } else if (round === 4 && !contract) {
-    takeFrom(work.filter((c) => c.rarity === 'rare' || c.rarity === 'legendary'));
-  } else if (round === 7 && !contract) {
-    takeFrom(work.filter((c) => c.rarity === 'legendary'));
+  // Guaranteed slot rules per round pacing (Section 11.3):
+  if (!contract) {
+    if (analysis.readyEvolutions.length > 0 && round >= 3) {
+      takeFrom(work.filter((c) => c.isEvolution));
+    }
+    if (round === 0) {
+      takeFrom(work.filter((c) => c.starter));
+    } else if (round === 1) {
+      takeFrom(work.filter((c) => c.cat === 'pet'));
+    } else if (round === 4) {
+      takeFrom(work.filter((c) => c.rarity === 'rare' || c.rarity === 'legendary'));
+    } else if (round === 6) {
+      takeFrom(work.filter((c) => c.cat === 'pet' || c.cat === 'attach' || c.cat === 'vertical'));
+    } else if (round === 7) {
+      takeFrom(work.filter((c) => c.rarity === 'legendary'));
+    }
   }
 
   let guard = 0;
@@ -896,20 +1646,32 @@ function rollOffer(rogue, rng, excludeIds = []) {
 
 function describeActiveSummary(rogue) {
   const m = buildModifiers(rogue);
+  const analysis = analyzeBuild(rogue);
   const items = [];
+  items.push(m.stageDef.roman + ' ' + m.stageDef.name);
+  items.push(analysis.primary.icon + ' ' + analysis.primary.name);
   items.push('在队 ' + m.pool.length + ' 伙伴');
   items.push('能量上限 ' + m.cap);
   items.push(
     m.allSkillsDisabled
       ? '技能已禁用'
-      : '消耗 ' + m.costs.join('/'),
+      : '消耗 ' + m.costs.map((c, i) => (m.disabledSkills[i] ? '禁' : c)).join('/'),
   );
-  if (m.holdLimit > 0) items.push('Hold×' + m.holdLimit);
+  if (m.allVertical) items.push('全局纵消');
+  else if (m.verticalPets.length)
+    items.push('纵消 ' + m.verticalPets.map((p) => PET_NAMES[p]).join('/'));
+  if (m.totalAttachRate > 0) items.push('附着 ' + Math.round(m.totalAttachRate * 100) + '%');
+  if (m.holdDisabled) items.push('暂存已禁');
+  else if (m.holdLimit > 0) items.push('Hold×' + m.holdLimit);
   if (m.comboScoreMult > 0) items.push('连击分×' + m.comboScoreMult);
   if (m.wild) items.push('管理员 ' + Math.round(m.wildRate * 100) + '%');
   if (m.iceRate > 0) items.push('冰封 ' + Math.round(m.iceRate * 100) + '%');
   if (m.scoreMult > 1.001) items.push('总倍率 ×' + m.scoreMult.toFixed(2).replace(/\.?0+$/, ''));
   if (m.overflowLimitMs !== 5000) items.push('红线 ' + (m.overflowLimitMs / 1000).toFixed(1) + 's');
+  const evoCount = (rogue.cards || []).filter((id) => STATIC_BY_ID[id]?.isEvolution).length;
+  if (evoCount > 0) items.push('进化×' + evoCount);
+  if (rogue.linuoSingDrops > 0) items.push('演唱剩 ' + rogue.linuoSingDrops + ' 投');
+  if (rogue.activeEvent) items.push(ENV_EVENTS[rogue.activeEvent.type]?.name || rogue.activeEvent.type);
   return items;
 }
 
@@ -917,7 +1679,20 @@ const OrbiRogue = {
   ROGUE_WIN_SCORE,
   DRAFT_THRESHOLDS,
   CONTRACT_ROUNDS,
+  ATTACH_CAP,
   ALL_NORMAL_PETS,
+  PURE_SUPPORT_PETS,
+  DIRECT_CLEAR_PETS,
+  STAGES,
+  stageFor,
+  ENV_EVENTS,
+  PET_ABILITIES,
+  ARCHETYPES,
+  EVOLUTION_CARDS,
+  evolutionReady,
+  analyzeBuild,
+  cardSynergies,
+  standbyPets,
   PET_NAMES,
   STATIC_CARDS,
   getCard,

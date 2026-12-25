@@ -11,6 +11,8 @@ const {
   comboBonusPoints,
   blitzTimeBonusMs,
   ROWS,
+  WILD,
+  ROCK,
   OVERFLOW_MS,
   BLITZ_MS,
   BLITZ_SPEED,
@@ -19,6 +21,10 @@ const {
 } = require('../src/game.js');
 const OrbiAchievements = require('../src/achievements.js');
 const OrbiRogue = require('../src/roguelike.js');
+const OrbiVoices = require('../src/voices.js');
+const OrbiCodex = require('../src/codex.js');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const empty = (cols = 9) => Array(cols * ROWS).fill(0);
 const rowStart = (r, cols = 9) => r * cols;
@@ -783,9 +789,9 @@ test('今日挑战：按北京时间 00:00 切日，同日固定种子、采用 
   assert.equal(restored.daily, '2026-12-24');
   for (let i = 0; i < 50; i++) assert.equal(a.roll(), restored.roll());
 });
-test('成就系统：30 项成就完整定义、无重复发放、全部触发条件与进度追踪校验', () => {
-  assert.equal(OrbiAchievements.ACHIEVEMENTS.length, 30);
-  assert.equal(new Set(OrbiAchievements.ACHIEVEMENTS.map((a) => a.id)).size, 30);
+test('成就系统：40 项成就完整定义、无重复发放、全部触发条件与进度追踪校验', () => {
+  assert.equal(OrbiAchievements.ACHIEVEMENTS.length, 40);
+  assert.equal(new Set(OrbiAchievements.ACHIEVEMENTS.map((a) => a.id)).size, 40);
 
   const state = OrbiAchievements.normalize(null);
   const g = make(42, 'growth');
@@ -913,9 +919,12 @@ test('成就系统：30 项成就完整定义、无重复发放、全部触发�
   assert.equal(Object.keys(state.unlocked).length, 30);
 });
 
-test('零号委托：卡池 45 类完整、随机首发 5 伙伴、无自动升级、智能过滤与防能量上限死锁', () => {
-  assert.equal(OrbiRogue.STATIC_CARDS.length, 44); // + dynamic invite_<1..8> = 45 distinct card mechanics
-  assert.equal(new Set(OrbiRogue.STATIC_CARDS.map((c) => c.id)).size, 44);
+test('零号委托：卡池 79 类完整、随机首发 5 伙伴、无自动升级、智能过滤与防能量上限死锁', () => {
+  assert.equal(OrbiRogue.STATIC_CARDS.length, 79); // + dynamic invite_<normal ID>
+  assert.equal(new Set(OrbiRogue.STATIC_CARDS.map((c) => c.id)).size, 79);
+  assert.equal(OrbiRogue.EVOLUTION_CARDS.length, 13);
+  assert.equal(OrbiRogue.ROGUE_WIN_SCORE, 1500);
+  assert.equal(OrbiRogue.DRAFT_THRESHOLDS.length, 12);
 
   const g = make(123, 'rogue');
   assert.equal(g.cols, 9);
@@ -937,7 +946,7 @@ test('零号委托：卡池 45 类完整、随机首发 5 伙伴、无自动升�
   const cands = OrbiRogue.candidateList(g.rogue, g.settings.rogue);
   assert.ok(!cands.some((c) => c.id === 'flame_ripple' || c.id === 'hold_warm' || c.id === 'pet_9'));
   for (const c of cands) {
-    if (c.cat === 'pet' && c.pet <= 8) assert.ok(g.rogue.pool.includes(c.pet));
+    if (c.cat === 'pet' && c.pet !== 9) assert.ok(g.rogue.pool.includes(c.pet));
     if (c.invitePet) assert.ok(!g.rogue.pool.includes(c.invitePet));
   }
 
@@ -950,7 +959,7 @@ test('零号委托：卡池 45 类完整、随机首发 5 伙伴、无自动升�
   }
 });
 
-test('零号委托选牌节奏：20 分触发第 1 轮、第 3/6/9 轮为契约轮、重抽、v4 选牌存档防 S/L', () => {
+test('零号委托选牌节奏：20 分触发第 1 轮、第 3/6/9 轮为契约轮、重抽、v5 选牌存档防 S/L', () => {
   const g = make(88, 'rogue');
   const bot = rowStart(7, 9);
   g.points = 18;
@@ -963,7 +972,7 @@ test('零号委托选牌节奏：20 分触发第 1 轮、第 3/6/9 轮为契约�
 
   // Snapshot during draft preserves exact offer; restore lands straight back in draft.
   const snap = g.snapshot();
-  assert.equal(snap.version, 4);
+  assert.equal(snap.version, 5);
   assert.deepEqual(snap.rogue.offer, g.rogue.offer);
   const restored = make(1, 'classic');
   assert.ok(restored.restore(snap));
@@ -983,8 +992,8 @@ test('零号委托选牌节奏：20 分触发第 1 轮、第 3/6/9 轮为契约�
   assert.equal(g.rogue.draftCount, 1);
   assert.ok(g.rogue.cards.includes(chosen));
 
-  // Verify 3rd, 6th, 9th drafts (0-indexed 2, 5, 8) are contract rounds!
-  for (const roundIdx of [2, 5, 8]) {
+  // Verify 3rd, 6th, 9th, 12th drafts (0-indexed 2, 5, 8, 11) are contract rounds!
+  for (const roundIdx of [2, 5, 8, 11]) {
     assert.equal(OrbiRogue.isContractRound(roundIdx), true);
     const rg = make(50 + roundIdx, 'rogue');
     rg.rogue.draftCount = roundIdx;
@@ -996,84 +1005,485 @@ test('零号委托选牌节奏：20 分触发第 1 轮、第 3/6/9 轮为契约�
   }
 });
 
-test('零号委托终末地角色应援牌：汤汤水龙卷削最高列、莱万汀熔火焚灭、庄方宜青霆剑、诀双形态、祀减费', () => {
+test('零号委托二阶段角色能力（方案 C：天生能力 + 专属强化，覆盖全部 13 位角色）', () => {
   const bot = rowStart(7, 9);
 
-  // 1) Tangtang (p4): removes topmost tile of the tallest/overflowing column!
-  const g4 = make(10, 'rogue');
+  // 1) 祀 (p1): base -1 swap; upgrade free swap, cannot self-refresh, consumes freeSwap before generic freeSkill
+  const g1 = make(101, 'rogue');
+  g1.rogue.pool = [1, 2, 3, 4, 5];
+  g1.rogue.nextDraftAt = 9999;
+  g1.board.splice(bot, 3, 1, 1, 1);
+  g1.check(); settle(g1);
+  assert.equal(g1.rogue.swapDiscount, 1);
+  assert.equal(g1.settings.costs[0], 2);
+  g1.rogue.cards = ['pet_1'];
+  g1.rogue.freeSkill = true;
+  g1.board.splice(bot, 3, 1, 1, 1);
+  g1.check(); settle(g1);
+  assert.equal(g1.rogue.freeSwap, 1);
+  assert.equal(g1.settings.costs[0], 0);
+  // Swap using freeSwap preserves generic freeSkill and cannot self-refresh freeSwap
+  g1.board.splice(bot, 4, 1, 1, 2, 1);
+  g1.skill(1); g1.pick(bot + 2); g1.pick(bot + 3); settle(g1);
+  assert.equal(g1.rogue.freeSwap, 0);
+  assert.equal(g1.rogue.freeSkill, true); // dedicated freeSwap consumed FIRST!
+  assert.equal(g1.rogue.swapDiscount, 1);
+
+  // 2) 洛茜 (p2): base marks remaining 洛茜 (+3 bonus when cleared); upgrade pursues marked + adjacent
+  const g2 = make(102, 'rogue');
+  g2.rogue.pool = [1, 2, 3, 4, 5];
+  g2.rogue.nextDraftAt = 9999;
+  g2.board.splice(bot, 3, 2, 2, 2);
+  g2.board[bot + 6] = 2;
+  g2.check(); settle(g2);
+  assert.equal(g2.marks[bot + 6], 'wolf');
+  g2.rogue.cards = ['pet_2'];
+  g2.board[bot + 7] = 5;
+  g2.board.splice(bot, 3, 3, 3, 3);
+  g2.check(); settle(g2);
+  assert.equal(g2.board[bot + 6], 0); // pursued!
+  assert.equal(g2.board[bot + 7], 0); // adjacent cleared!
+
+  // 3) 莱万汀 (p3): base melts 2 ice; upgrade 6 clears -> full melt; 0 ice -> blast attachment
+  const g3 = make(103, 'rogue');
+  g3.rogue.pool = [1, 2, 3, 4, 5];
+  g3.rogue.nextDraftAt = 9999;
+  g3.board[bot + 5] = 1; g3.frozen[bot + 5] = 1;
+  g3.board[bot + 6] = 2; g3.frozen[bot + 6] = 1;
+  g3.board[bot + 7] = 4; g3.frozen[bot + 7] = 1;
+  g3.board.splice(bot, 3, 3, 3, 3);
+  g3.check(); settle(g3);
+  assert.equal(g3.frozen.filter(Boolean).length, 1); // melted 2 of 3
+  g3.rogue.cards = ['pet_3'];
+  g3.rogue.laevCount = 3;
+  for (let c = 4; c < 9; c++) { g3.board[bot + c] = (c % 2) + 1; g3.frozen[bot + c] = 1; }
+  g3.board.splice(bot, 3, 3, 3, 3);
+  g3.check(); settle(g3);
+  assert.equal(g3.frozen.filter(Boolean).length, 0); // full-board melt!
+  // Now 0 ice on board -> grants blast attachment to next normal piece
+  g3.rogue.laevCount = 3;
+  g3.next = 4; g3.nextFrozen = false; g3.nextAttachment = null;
+  g3.board.splice(bot, 3, 3, 3, 3);
+  g3.check(); settle(g3);
+  assert.equal(g3.nextAttachment, 'blast');
+
+  // 4) 汤汤 (p4): base sweeps 1 tallest col tip; upgrade sweeps 2 tallest col tips
+  const g4 = make(104, 'rogue');
   g4.rogue.pool = [1, 2, 3, 4, 5];
-  g4.rogue.cards = ['pet_4'];
   g4.rogue.nextDraftAt = 9999;
-  // Build an 8-high overflowing tower on col 8
   for (let r = 0; r < ROWS; r++) g4.board[rowStart(r, 9) + 8] = (r % 2) + 1;
   g4.board.splice(bot, 3, 4, 4, 4);
   assert.equal(g4.overflowing, true);
-  g4.check();
-  settle(g4);
-  // Row 0 on col 8 was swept away by water tornado -> no longer overflowing!
+  g4.check(); settle(g4);
   assert.equal(g4.board[8], 0);
   assert.equal(g4.overflowing, false);
   assert.equal(g4.rogue.tornadoTriggered, 1);
-  assert.equal(g4.points, 3 + 3 + 1); // 3 base + 3 Tangtang bonus + 1 tornado tile
+  assert.equal(g4.points, 4); // 3 natural + ceil(1/2) auto wave
+  g4.rogue.cards = ['pet_4'];
+  g4.roleProcsThisDrop = {};
+  for (let r = 0; r < ROWS; r++) { g4.board[rowStart(r, 9) + 7] = 0; g4.board[rowStart(r, 9) + 8] = 0; }
+  for (let r = 2; r < ROWS; r++) { g4.board[rowStart(r, 9) + 7] = 1; g4.board[rowStart(r, 9) + 8] = 2; }
+  g4.board.splice(bot, 3, 4, 4, 4);
+  g4.check(); settle(g4);
+  assert.equal(g4.board[rowStart(2, 9) + 7], 0);
+  assert.equal(g4.board[rowStart(2, 9) + 8], 0);
 
-  // 2) Laevatain (p3): 4 molten stacks explode for +10 pts, +2 energy, melt 2 ice!
-  const g3 = make(11, 'rogue');
-  g3.rogue.pool = [1, 2, 3, 4, 5];
-  g3.rogue.cards = ['pet_3'];
-  g3.rogue.nextDraftAt = 9999;
-  g3.board[bot + 6] = 1;
-  g3.frozen[bot + 6] = 1;
-  g3.board[bot + 7] = 2;
-  g3.frozen[bot + 7] = 1;
-  g3.board.splice(bot, 4, 3, 3, 3, 3);
-  g3.check();
-  settle(g3);
-  assert.equal(g3.rogue.molten, 0);
-  assert.equal(g3.points, 14); // 4 base + 10 molten burst
-  assert.equal(g3.energy, 3); // 1 wave + 2 molten
-  assert.equal(g3.frozen[bot + 6], 0);
-  assert.equal(g3.frozen[bot + 7], 0);
+  // 5) 伊冯 (p5): base next ice break +1 energy; upgrade 2 ice shots prioritize frozen
+  const g5 = make(105, 'rogue');
+  g5.rogue.pool = [1, 2, 3, 4, 5];
+  g5.rogue.nextDraftAt = 9999;
+  g5.board.splice(bot, 3, 5, 5, 5);
+  g5.check(); settle(g5);
+  assert.equal(g5.rogue.yvonneReady, true);
+  g5.board[bot + 6] = 1; g5.frozen[bot + 6] = 1;
+  const eBeforeYv = g5.energy;
+  g5.meltRandomIce(1);
+  assert.equal(g5.rogue.yvonneReady, false);
+  assert.equal(g5.energy, eBeforeYv + 1);
+  g5.rogue.cards = ['pet_5'];
+  g5.board[bot + 5] = 2; g5.frozen[bot + 5] = 1;
+  g5.board[bot + 6] = 3; g5.frozen[bot + 6] = 1;
+  g5.board.splice(bot, 3, 5, 5, 5);
+  g5.check(); settle(g5);
+  assert.equal(g5.board[bot + 5], 0);
+  assert.equal(g5.board[bot + 6], 0);
 
-  // 3) Zhuang Fangyi (p7) & Si (p1): build swords, discount next skill, burst swords on skill use!
-  const g7 = make(12, 'rogue');
-  g7.rogue.pool = [1, 2, 3, 6, 7];
-  g7.rogue.cards = ['pet_1', 'pet_7'];
-  g7.rogue.nextDraftAt = 9999;
-  assert.equal(g7.settings.cap, 9); // 7 + 2
-  g7.board.splice(bot, 3, 1, 1, 1);
-  g7.board.splice(bot + 4, 3, 7, 7, 7);
-  g7.check();
-  settle(g7);
-  assert.equal(g7.rogue.nextSkillDiscount, 1);
-  assert.equal(g7.rogue.swords, 1);
-  assert.equal(g7.settings.costs[0], 2); // swap discounted 3 -> 2
-  g7.energy = 5;
-  g7.board[bot] = 2;
-  g7.board[bot + 1] = 3;
-  const ptsBeforeSkill = g7.points;
-  g7.skill(2); // flip costs 5-1=4 (pet_7 adds +1 flip cost => 5, discounted by Si to 4!)
-  assert.equal(g7.energy, 1);
-  assert.equal(g7.rogue.nextSkillDiscount, 0);
-  assert.equal(g7.rogue.swords, 0);
-  assert.equal(g7.points, ptsBeforeSkill + 3); // 1 sword * 3 pts
-  settle(g7);
-
-  // 4) Jue (p6): dual stance (low energy => +1 energy, high energy => x1.8 score)
-  const g6 = make(13, 'rogue');
+  // 6) 诀 (p6): low energy +1/+2; high energy x1.4 score + upgrade clears 2 adjacent
+  const g6 = make(106, 'rogue');
   g6.rogue.pool = [1, 2, 3, 6, 7];
-  g6.rogue.cards = ['pet_6'];
   g6.rogue.nextDraftAt = 9999;
   g6.energy = 0;
   g6.board.splice(bot, 3, 6, 6, 6);
-  g6.check();
-  settle(g6);
-  assert.equal(g6.energy, 2); // 1 base + 1 Will stance
-  assert.equal(g6.points, 3);
-  g6.energy = 5; // >= 7/2 => Intellect stance x1.8
+  g6.check(); settle(g6);
+  assert.equal(g6.energy, 2); // 1 base + 1 innate
+  g6.rogue.cards = ['pet_6'];
+  g6.energy = 0;
   g6.board.splice(bot, 3, 6, 6, 6);
-  g6.check();
-  settle(g6);
-  assert.equal(g6.points, 3 + Math.round(3 * 1.8));
+  g6.check(); settle(g6);
+  assert.equal(g6.energy, 3); // 1 base + 2 upgraded
+  g6.energy = 5;
+  g6.board.splice(bot, 4, 6, 6, 6, 2);
+  g6.board[rowStart(6, 9)] = 3;
+  g6.check(); settle(g6);
+  assert.equal(g6.board[bot + 3], 0);
+  assert.equal(g6.board[rowStart(6, 9)], 0);
+
+  // 7) 庄方宜 (p7): base 3 swords -> 3 targets; upgrade 3 swords -> full column (prioritizes overflow, breaks rocks & ice)
+  const g7 = make(107, 'rogue');
+  g7.rogue.pool = [1, 2, 3, 6, 7];
+  g7.rogue.cards = ['pet_7'];
+  g7.rogue.nextDraftAt = 9999;
+  assert.equal(g7.settings.cap, 9);
+  for (let r = 0; r < ROWS; r++) g7.board[rowStart(r, 9) + 8] = (r % 2) + 1;
+  g7.board[rowStart(3, 9) + 8] = ROCK; g7.rocks[rowStart(3, 9) + 8] = 2;
+  g7.board[rowStart(5, 9) + 8] = 4; g7.frozen[rowStart(5, 9) + 8] = 1;
+  g7.rogue.swords = 2;
+  g7.board.splice(bot, 3, 7, 7, 7);
+  g7.check(); settle(g7);
+  for (let r = 0; r < ROWS; r++) assert.equal(g7.board[rowStart(r, 9) + 8], 0);
+
+  // 8) 提弗洛斯 (p8): base -2 flip; upgrade free flip, cannot self-refresh
+  const g8 = make(108, 'rogue');
+  g8.rogue.pool = [1, 2, 3, 4, 8];
+  g8.rogue.nextDraftAt = 9999;
+  g8.board.splice(bot, 3, 8, 8, 8);
+  g8.check(); settle(g8);
+  assert.equal(g8.settings.costs[1], 2);
+  g8.rogue.cards = ['pet_8'];
+  g8.board.splice(bot, 3, 8, 8, 8);
+  g8.check(); settle(g8);
+  assert.equal(g8.rogue.freeFlip, 1);
+  assert.equal(g8.settings.costs[1], 0);
+  g8.skill(2); settle(g8);
+  assert.equal(g8.rogue.freeFlip, 0);
+
+  // 9) 管理员 (p9): upgrade 构成序列 copies main matched regular pet to next
+  const g9 = make(109, 'rogue');
+  g9.rogue.pool = [1, 2, 3, 4, 5];
+  g9.rogue.cards = ['wild_contract', 'pet_9'];
+  g9.rogue.nextDraftAt = 9999;
+  g9.next = 1;
+  g9.board.splice(bot, 3, 4, WILD, 4);
+  g9.check(); settle(g9);
+  assert.equal(g9.next, 4);
+
+  // 10) 别礼 (p10): base absorbs ice -> chill (or 2 groups without ice); upgrade 3 chill clears iciest/densest row
+  const g10 = make(110, 'rogue');
+  g10.rogue.pool = [1, 2, 3, 4, 10];
+  g10.rogue.cards = ['pet_10'];
+  g10.rogue.nextDraftAt = 9999;
+  g10.board[rowStart(6, 9) + 1] = 2; g10.frozen[rowStart(6, 9) + 1] = 1;
+  g10.board[rowStart(6, 9) + 2] = 3; g10.frozen[rowStart(6, 9) + 2] = 1;
+  g10.rogue.bieliChill = 2;
+  g10.board[bot + 5] = 4; g10.frozen[bot + 5] = 1;
+  g10.board.splice(bot, 3, 10, 10, 10);
+  g10.check(); settle(g10);
+  assert.equal(g10.board[rowStart(6, 9) + 1], 0);
+  assert.equal(g10.board[rowStart(6, 9) + 2], 0);
+
+  // 11) 梨诺 (p11): base 2 notes -> +2 energy; upgrade singing (4 drops, 3 waves +1 energy, +2s first red-line)
+  const g11 = make(111, 'rogue');
+  g11.rogue.pool = [1, 2, 3, 4, 11];
+  g11.rogue.cards = ['pet_11'];
+  g11.rogue.nextDraftAt = 9999;
+  g11.energy = 0;
+  g11.board.splice(bot, 3, 11, 11, 11);
+  g11.check(); settle(g11);
+  assert.equal(g11.rogue.linuoNotes, 1);
+  g11.board.splice(bot, 3, 11, 11, 11);
+  g11.check(); settle(g11);
+  assert.equal(g11.rogue.linuoSingDrops, 4);
+  assert.equal(g11.rogue.linuoSingWaves, 3);
+  assert.equal(g11.rogue.linuoRescueReady, true);
+  assert.equal(g11.energy, 4); // wave 1 (1) + wave 2 (1) + note burst (2)
+  // During singing, note stays 0 and next natural wave gives +1 extra energy
+  g11.linuoJustStarted = false;
+  g11.board.splice(bot, 3, 11, 11, 11);
+  g11.check(); settle(g11);
+  assert.equal(g11.rogue.linuoNotes, 0);
+  assert.equal(g11.energy, 6); // +1 wave + 1 singing bonus
+  assert.equal(g11.rogue.linuoSingWaves, 2);
+  // First red-line alert gets +2s extra rescue time
+  for (let r = 0; r < ROWS; r++) g11.board[rowStart(r, 9) + 8] = (r % 2) + 1;
+  g11.check();
+  assert.equal(g11.overflowLimit, 7000);
+  assert.equal(g11.rogue.linuoRescueReady, false);
+
+  // 12) 陈千语 (p12): innate vertical 3+/4+ (80% score, energy every 2nd pure excl-vert wave);
+  //     upgrade 见天河 extends strictly 1 cell up & down (even on 4-match) & breaks rock
+  const g12 = make(112, 'rogue');
+  g12.rogue.pool = [1, 2, 3, 4, 12];
+  g12.rogue.cards = ['pet_12'];
+  g12.rogue.nextDraftAt = 9999;
+  g12.energy = 0;
+  g12.board[rowStart(2, 9)] = 1;
+  g12.board[rowStart(3, 9)] = ROCK; g12.rocks[rowStart(3, 9)] = 2;
+  g12.board[rowStart(4, 9)] = 12;
+  g12.board[rowStart(5, 9)] = 12;
+  g12.board[rowStart(6, 9)] = 12;
+  g12.board[rowStart(7, 9)] = 3;
+  g12.check(); settle(g12);
+  assert.equal(g12.board[rowStart(7, 9)], 1); // rock (r3), 3x12 (r4-6), and bottom 3 (r7) all cleared; r2 '1' dropped to r7!
+  assert.equal(g12.board[rowStart(6, 9)], 0);
+  assert.equal(g12.board[rowStart(2, 9)], 0);
+  assert.equal(g12.energy, 0); // wave 1 pure exclusive vertical gives 0 energy
+  assert.equal(g12.rogue.exclVertEnergyTick, 1);
+
+  // Verify pure exclusive vertical base score (80%) & alternating energy + 1-cell extension on 4-match
+  const g12b = make(1120, 'rogue');
+  g12b.rogue.pool = [1, 2, 3, 4, 12];
+  g12b.rogue.cards = [];
+  g12b.rogue.nextDraftAt = 9999;
+  g12b.energy = 0;
+  g12b.board[rowStart(5, 9)] = 12;
+  g12b.board[rowStart(6, 9)] = 12;
+  g12b.board[rowStart(7, 9)] = 12;
+  g12b.check(); settle(g12b);
+  assert.equal(g12b.points, Math.round(3 * 0.8)); // 2 < horizontal 3
+  assert.equal(g12b.energy, 0);
+  g12b.board[rowStart(5, 9)] = 12;
+  g12b.board[rowStart(6, 9)] = 12;
+  g12b.board[rowStart(7, 9)] = 12;
+  g12b.check(); settle(g12b);
+  assert.equal(g12b.points, Math.round(3 * 0.8) * 2);
+  assert.equal(g12b.energy, 1); // wave 2 pure exclusive vertical grants +1 energy
+
+  const g12c = make(1121, 'rogue');
+  g12c.rogue.pool = [1, 2, 3, 4, 12];
+  g12c.rogue.cards = ['pet_12'];
+  g12c.rogue.nextDraftAt = 9999;
+  g12c.board[rowStart(1, 9)] = 2; // 2 cells above r3-r6 -> must survive 1-cell extension!
+  g12c.board[rowStart(2, 9)] = 4; // 1 cell above -> cleared
+  g12c.board[rowStart(3, 9)] = 12;
+  g12c.board[rowStart(4, 9)] = 12;
+  g12c.board[rowStart(5, 9)] = 12;
+  g12c.board[rowStart(6, 9)] = 12;
+  g12c.board[rowStart(7, 9)] = 3; // 1 cell below -> cleared
+  g12c.check(); settle(g12c);
+  assert.equal(g12c.board[rowStart(7, 9)], 2); // tile from r1 fell down to r7 intact!
+  assert.equal(g12c.board[rowStart(6, 9)], 0);
+
+  // 13) 佩丽卡 (p13): base conductive mark triggered by adjacent natural match; upgrade chains to 2 nearby
+  const g13 = make(113, 'rogue');
+  g13.rogue.pool = [1, 2, 3, 4, 13];
+  g13.rogue.cards = ['pet_13'];
+  g13.rogue.nextDraftAt = 9999;
+  g13.board[bot + 6] = 2;
+  g13.board[bot + 7] = 3;
+  g13.board[bot + 8] = 4;
+  g13.marks[bot + 6] = 'conduct';
+  g13.board.splice(bot + 3, 3, 1, 1, 1); // adjacent to conduct mark at bot+6!
+  g13.check(); settle(g13);
+  assert.equal(g13.board[bot + 6], 0);
+  assert.equal(g13.board[bot + 7], 0);
+  assert.equal(g13.board[bot + 8], 0);
+});
+
+test('二阶段双路线纵消、百搭纵消限制、定向训练与纵向突破互斥', () => {
+  // Vertical wildcard requires >= 2 eligible regular tiles!
+  const b1 = empty(9);
+  b1[rowStart(5, 9)] = 12; b1[rowStart(6, 9)] = WILD; b1[rowStart(7, 9)] = 12;
+  assert.equal(boardOps.scan(b1, 9, { verticalPets: [12] }).vertical.length, 1);
+  const b2 = empty(9);
+  b2[rowStart(5, 9)] = 12; b2[rowStart(6, 9)] = WILD; b2[rowStart(7, 9)] = WILD;
+  assert.equal(boardOps.scan(b2, 9, { verticalPets: [12] }).vertical.length, 0);
+  const b3 = empty(9);
+  b3[rowStart(5, 9)] = WILD; b3[rowStart(6, 9)] = WILD; b3[rowStart(7, 9)] = WILD;
+  assert.equal(boardOps.scan(b3, 9, { allVertical: true }).vertical.length, 0);
+  // Horizontal wildcards remain fully allowed!
+  const bh = empty(9);
+  bh.splice(rowStart(7, 9), 3, WILD, WILD, WILD);
+  assert.equal(boardOps.scan(bh, 9).horizontal.length, 1);
+
+  // focused_vertical grants exclusive vertical up to +2; global_vertical mutually exclusive with slim_squad
+  const g = make(201, 'rogue');
+  g.rogue.pool = [1, 2, 3, 4, 12];
+  g.rogue.nextDraftAt = 9999;
+  g.phase = 'draft'; g.rogue.offer = ['focused_vertical'];
+  assert.ok(g.chooseCard('focused_vertical'));
+  assert.equal(g.rogue.trainedVerticalPets.length, 1);
+  g.phase = 'draft'; g.rogue.offer = ['focused_vertical'];
+  assert.ok(g.chooseCard('focused_vertical'));
+  assert.equal(g.rogue.trainedVerticalPets.length, 2);
+  assert.ok(!OrbiRogue.candidateList(g.rogue, g.settings.rogue).some((c) => c.id === 'focused_vertical'));
+  g.phase = 'draft'; g.rogue.offer = ['global_vertical'];
+  assert.ok(g.chooseCard('global_vertical'));
+  assert.equal(g.settings.rogue.allVertical, true);
+  assert.ok(!OrbiRogue.candidateList(g.rogue, g.settings.rogue).some((c) => c.id === 'slim_squad'));
+
+  // Pure global vertical gives 0 base energy, 70% score, half role efficiency
+  const gv = make(202, 'rogue');
+  gv.rogue.pool = [1, 2, 3, 4, 5];
+  gv.rogue.cards = ['global_vertical'];
+  gv.rogue.nextDraftAt = 9999;
+  gv.energy = 0;
+  gv.board[rowStart(5, 9)] = 1;
+  gv.board[rowStart(6, 9)] = 1;
+  gv.board[rowStart(7, 9)] = 1;
+  gv.check(); settle(gv);
+  assert.equal(gv.energy, 0);
+  assert.equal(gv.points, Math.round(3 * 0.7));
+  assert.equal(gv.rogue.swapDiscount, 0); // odd tick skipped (50% efficiency)
+  gv.board[rowStart(5, 9)] = 1;
+  gv.board[rowStart(6, 9)] = 1;
+  gv.board[rowStart(7, 9)] = 1;
+  gv.check(); settle(gv);
+  assert.equal(gv.rogue.swapDiscount, 1); // even tick procs!
+});
+
+test('二阶段环境难度成长、首发阵容保护、岩石障碍与 6 种环境事件', () => {
+  // Starter squad guard across 100 seeds
+  for (let s = 0; s < 100; s++) {
+    const g = make(s, 'rogue');
+    const pure = g.rogue.pool.filter((p) => OrbiRogue.PURE_SUPPORT_PETS.includes(p)).length;
+    const direct = g.rogue.pool.filter((p) => OrbiRogue.DIRECT_CLEAR_PETS.includes(p)).length;
+    assert.ok(pure <= 2, 'too many pure supports: ' + g.rogue.pool);
+    assert.ok(direct >= 1, 'no direct clear: ' + g.rogue.pool);
+  }
+
+  // Dual-metric stage progression
+  assert.equal(OrbiRogue.stageFor(0, 0), 0);
+  assert.equal(OrbiRogue.stageFor(100, 0), 1);
+  assert.equal(OrbiRogue.stageFor(0, 45), 1);
+  assert.equal(OrbiRogue.stageFor(0, 140), 3);
+  assert.equal(OrbiRogue.stageFor(700, 0), 4);
+  assert.equal(OrbiRogue.stageFor(1500, 0), 6);
+
+  const gs = make(301, 'rogue');
+  gs.rogue.nextDraftAt = 9999;
+  gs.drops = 45;
+  gs.syncRogueStage();
+  assert.equal(gs.rogue.stage, 1);
+  assert.equal(gs.rogue.pool.length, 6);
+  gs.points = 1000;
+  gs.syncRogueStage();
+  assert.equal(gs.rogue.stage, 5);
+  assert.equal(gs.rogue.pool.length, 8);
+  assert.ok(gs.settings.iceRate >= 0.15);
+
+  // Rocks: cannot match-3, cannot swap, adjacent natural match cracks (2->1) then breaks (1->0), direct clear destroys
+  const gr = make(302, 'rogue');
+  gr.rogue.nextDraftAt = 9999;
+  const bot = rowStart(7, 9);
+  gr.board[bot] = 1; gr.board[bot + 1] = 2; // ensure >=2 swappable pets exist
+  gr.board[bot + 3] = ROCK; gr.rocks[bot + 3] = 2;
+  gr.board[bot + 4] = ROCK; gr.rocks[bot + 4] = 2;
+  gr.board[bot + 5] = ROCK; gr.rocks[bot + 5] = 2;
+  assert.equal(boardOps.scan(gr.board, 9).horizontal.length, 0);
+  const events = [];
+  gr.emit = (n) => events.push(n);
+  gr.energy = 7;
+  gr.skill(1); gr.pick(bot + 3);
+  assert.ok(events.includes('rockBlocked'));
+  gr.skill(1);
+  gr.board.splice(bot, 3, 1, 1, 1);
+  gr.check(); settle(gr);
+  assert.equal(gr.rocks[bot + 3], 1); // cracked!
+  gr.board.splice(bot, 3, 1, 1, 1);
+  gr.check(); settle(gr);
+  assert.equal(gr.board[bot + 3], 0); // broken!
+  // Save & restore validates rocks cleanly
+  const snap = gr.snapshot();
+  assert.ok(OrbiGame.valid(snap));
+  const copy = make();
+  assert.ok(copy.restore(snap));
+  assert.deepEqual(copy.rocks, gr.rocks);
+  snap.rocks[bot + 4] = 0; // mismatch with ROCK tile
+  assert.ok(!OrbiGame.valid(snap));
+
+  // Direct clear row destroys intact rock instantly
+  gr.board[bot + 4] = ROCK; gr.rocks[bot + 4] = 2;
+  gr.energy = 7;
+  gr.skill(3); settle(gr);
+  assert.equal(gr.board[bot + 4], 0);
+
+  // Environmental events: energy_overload, signal_jam, falling_rock
+  const ge = make(303, 'rogue');
+  ge.rogue.nextDraftAt = 9999;
+  ge.rogue.stage = 4;
+  ge.rogue.telegraph = { type: 'energy_overload', dropsLeft: 1 };
+  drop(ge, 0, 1);
+  assert.equal(ge.rogue.activeEvent.type, 'energy_overload');
+  assert.equal(ge.settings.costs[0], 4); // 3 + 1
+  ge.rogue.telegraph = { type: 'signal_jam', dropsLeft: 1 };
+  ge.rogue.activeEvent = null;
+  drop(ge, 1, 2);
+  assert.equal(ge.signalJammed, true);
+  ge.rogue.activeEvent = null;
+  ge.rogue.telegraph = { type: 'falling_rock', dropsLeft: 1, targetCol: 5 };
+  drop(ge, 2, 3);
+  assert.equal(ge.board[rowStart(7, 9) + 5], ROCK);
+});
+
+test('二阶段重力异常：持续 5 投向上投放、红线翻至底部、清顶行、反转技能不耗回合、纵消生效与存档恢复', () => {
+  const g = make(401, 'rogue');
+  g.rogue.pool = [1, 2, 3, 4, 12];
+  g.rogue.nextDraftAt = 9999;
+  g.rogue.stage = 4;
+  g.board[rowStart(7, 9)] = 1;
+  g.board[rowStart(6, 9)] = 2;
+  g.rogue.telegraph = { type: 'gravity_anomaly', dropsLeft: 1 };
+
+  // Trigger gravity anomaly with 1 drop -> compacts upward immediately, starts 5-drop upward duration!
+  drop(g, 8, 3);
+  assert.equal(g.baseGravityUp, true);
+  assert.equal(g.rogue.activeEvent.type, 'gravity_anomaly');
+  assert.equal(g.rogue.activeEvent.dropsLeft, 5);
+  assert.equal(g.board[0], 2); // compacted to top row 0!
+  assert.equal(g.board[rowStart(1, 9)], 1);
+
+  // Drops enter from bottom and land upward
+  g.current = 12;
+  assert.equal(g.landingCell(4), 4);
+  drop(g, 4, 12);
+  assert.equal(g.board[4], 12);
+  assert.equal(g.rogue.activeEvent.dropsLeft, 4);
+
+  // Chen Qianyu vertical matching works under upward gravity!
+  g.current = 12;
+  drop(g, 4, 12); // row 1 col 4
+  assert.equal(g.rogue.activeEvent.dropsLeft, 3);
+  drop(g, 4, 12); // row 2 col 4 -> 3-vert clears!
+  assert.equal(g.board[4], 0);
+  assert.equal(g.rogue.activeEvent.dropsLeft, 2);
+
+  // Skill #2 (Gravity Flip) temporarily compacts downward then restores upward WITHOUT consuming event drops!
+  g.energy = 7;
+  g.skill(2);
+  settle(g);
+  assert.equal(g.baseGravityUp, true);
+  assert.equal(g.rogue.activeEvent.dropsLeft, 2);
+  assert.equal(g.board[0], 2); // still compacted upward after flip returns!
+
+  // Bottom row (row 7) is danger zone during upward gravity!
+  for (let r = 0; r < ROWS; r++) g.board[rowStart(r, 9) + 6] = (r % 2) + 1;
+  g.check();
+  assert.deepEqual(g.overCols(), [6]);
+  assert.equal(g.overflowing, true);
+
+  // Save & restore mid-anomaly validates cleanly!
+  const snap = g.snapshot();
+  assert.ok(OrbiGame.valid(snap));
+  const copy = make();
+  assert.ok(copy.restore(snap));
+  assert.equal(copy.baseGravityUp, true);
+  assert.deepEqual(copy.overCols(), [6]);
+
+  // Clear skill clears TOP row (row 0, load-bearing side) during upward gravity!
+  g.energy = 7;
+  g.skill(3); settle(g);
+  assert.equal(g.board[0], 1); // row 0 '2' cleared, row 1 '1' compacted up into row 0!
+  assert.equal(g.board[rowStart(1, 9)], 0);
+  assert.equal(g.board[rowStart(7, 9) + 6], 0); // compacted upward off bottom danger row!
+
+  // Remaining 2 drops finish the anomaly and restore downward gravity!
+  drop(g, 2, 1);
+  assert.equal(g.baseGravityUp, true);
+  assert.equal(g.rogue.activeEvent.dropsLeft, 1);
+  drop(g, 2, 3);
+  assert.equal(g.baseGravityUp, false);
+  assert.equal(g.rogue.activeEvent, null);
+  assert.equal(g.board[rowStart(7, 9) + 2], 3); // compacted back downward!
 });
 
 test('零号委托机制组合：暖手双用、冰封换位、脆冰九宫格破冰、超导溢出、绝地双清、极简大师', () => {
@@ -1154,7 +1564,7 @@ test('零号委托机制组合：暖手双用、冰封换位、脆冰九宫格�
   assert.equal(gm.points, Math.round(3 * 2.2));
 });
 
-test('零号委托应急护盾（名刀）红线保命重充 & 1000 分通关与无尽模式', () => {
+test('零号委托应急护盾（名刀）红线保命重充 & 1500 分通关与无尽模式', () => {
   const g = make(30, 'rogue');
   const events = [];
   g.emit = (n, v) => events.push([n, v]);
@@ -1173,8 +1583,8 @@ test('零号委托应急护盾（名刀）红线保命重充 & 1000 分通关与
   assert.equal(g.phase, 'aim');
   assert.equal(g.overflowing, false);
 
-  // Reach 1000 points -> triggers Victory phase!
-  g.points = 998;
+  // Reach 1500 points -> triggers Victory phase!
+  g.points = 1498;
   g.board.splice(rowStart(7, 9), 3, 2, 2, 2);
   g.check();
   g.settleAnimations();
@@ -1322,4 +1732,634 @@ test('零号委托新数值与反馈一致，额外分只算一次', () => {
   assert.equal(g.points, 20 + 7 + 5 + 12 + 2);
   assert.equal(g.energy, 9);
   assert.deepEqual(bonuses, [{ extra: 19, energy: 4 }]);
+});
+
+const boardOps = require('../src/board.js');
+const registry = require('../src/pets.js');
+
+test('12 位常规伙伴首发及增援，管理员独立，满编不再发增援牌', () => {
+  assert.deepEqual(registry.names.slice(10), ['别礼', '梨诺', '陈千语', '佩丽卡']);
+  const seen = new Set();
+  for (let seed = 0; seed < 100; seed++) {
+    const g = make(seed, 'rogue');
+    assert.equal(new Set(g.rogue.pool).size, 5);
+    g.rogue.pool.forEach(p => seen.add(p));
+  }
+  assert.deepEqual(seen, new Set(registry.normal));
+  assert.equal(seen.size, 12);
+  for (const id of ['invite_9', 'invite_01', 'invite_14']) assert.equal(OrbiRogue.getCard(id), null);
+  const g = make(4, 'rogue');
+  g.rogue.pool = [1, 2, 3, 4, 10];
+  for (const id of [11, 12, 13]) {
+    const card = 'invite_' + id;
+    assert.ok(OrbiRogue.candidateList(g.rogue, g.settings.rogue).some(c => c.id === card));
+    g.phase = 'draft';
+    g.rogue.offer = [card];
+    assert.ok(g.chooseCard(card));
+    assert.ok(OrbiGame.valid(g.snapshot()));
+  }
+  assert.equal(g.rogue.pool.length, 8);
+  assert.ok(!g.addRandomStandbyPet());
+  assert.ok(!OrbiRogue.candidateList(g.rogue, g.settings.rogue).some(c => c.invitePet));
+});
+
+test('旧版 v4 契约轮原样续局，迁移后可确认并再次恢复', () => {
+  const snap = require('./rogue-v4.json');
+  const g = make();
+  assert.ok(g.restore(snap));
+  assert.equal(g.phase, 'draft');
+  const { version, attachments, ...rest } = g.snapshot();
+  assert.equal(version, 5);
+  assert.deepEqual({ version: 4, ...rest }, snap);
+  assert.ok(attachments.board.every(x => x === null));
+  assert.ok(g.chooseCard('invite_7'));
+  assert.ok(make().restore(g.snapshot()));
+});
+
+test('附着跟随预告、暂存、换位、上下压实和存档，不允许空格、冰封、管理员携带', () => {
+  const g = make(2, 'rogue');
+  g.rogue.cards = ['hold_slot', 'wild_contract'];
+  g.current = 10;
+  g.currentAttachment = 'blast';
+  g.next = 11;
+  g.nextAttachment = 'prism';
+  g.board[63] = 12;
+  g.board[64] = 13;
+  g.attachments[63] = 'lightning';
+  assert.ok(g.holdPiece());
+  assert.equal(g.holdAttachment, 'blast');
+  assert.equal(g.currentAttachment, 'prism');
+  g.energy = 7;
+  g.skill(1);
+  g.pick(63);
+  g.pick(64);
+  settle(g);
+  assert.equal(g.attachments[64], 'lightning');
+  g.skill(2);
+  g.tick(g.duration);
+  assert.equal(g.attachments[1], 'lightning');
+  settle(g);
+  const snap = g.snapshot();
+  const copy = make();
+  assert.ok(copy.restore(snap));
+  assert.deepEqual(copy.snapshot(), snap);
+  for (const id of [0, 9, 99]) {
+    snap.board[64] = id;
+    assert.ok(!OrbiGame.valid(snap));
+  }
+  snap.board[64] = 12;
+  snap.currentFrozen = true;
+  assert.ok(!OrbiGame.valid(snap));
+  snap.currentFrozen = false;
+  snap.attachments.current = 'invalid';
+  assert.ok(!OrbiGame.valid(snap));
+  assert.equal(copy.currentAttachment, 'prism');
+});
+
+test('按规则开启纵消，换位形成陈千语四连，保留完整方向且交叉点只算一次', () => {
+  const g = make(13, 'rogue');
+  g.rogue.verticalPets = [12];
+  g.energy = 3;
+  [36, 54, 63, 64].forEach(i => g.board[i] = 12);
+  g.board[45] = 10;
+  g.skill(1);
+  g.pick(45);
+  g.pick(64);
+  g.tick(g.duration);
+  g.tick(g.duration);
+  assert.deepEqual(g.wave.lines.vertical, [[36, 45, 54, 63]]);
+  settle(g);
+  assert.deepEqual([g.points, g.energy], [3, 0]);
+  g.board[54] = g.board[63] = g.board[65] = g.board[56] = 12;
+  g.board[55] = g.board[64] = 12;
+  g.current = 12;
+  const preview = g.previewDrop(1);
+  assert.equal(preview.matches.length, 7);
+  drop(g, 1);
+  assert.equal(g.clearedCount, 11);
+  assert.equal(g.points, 10);
+  g.board[54] = g.board[63] = g.current = 11;
+  assert.equal(g.previewDrop(0).matches.length, 0);
+  g.rogue.allVertical = true;
+  assert.equal(g.previewDrop(0).matches.length, 3);
+  drop(g, 0);
+  assert.deepEqual([g.points, g.energy], [12, 1]);
+});
+
+test('附着攻击不重复计分或刷新技能，随后自然消除照常计分充能', () => {
+  const g = make(10, 'rogue');
+  const events = [];
+  g.emit = (name, data) => { if (name === 'wave') events.push(data.effectSource); };
+  g.rogue.cards = ['heat_sweep', 'pet_7', 'ice_contract'];
+  g.board[63] = g.board[64] = 7;
+  g.board[54] = g.board[55] = 7;
+  g.board[45] = g.board[46] = g.board[65] = 10;
+  g.frozen[63] = 1;
+  g.currentAttachment = 'blast';
+  drop(g, 2, 7);
+  assert.deepEqual(events, ['attachment']);
+  assert.equal(g.energy, 0);
+  assert.equal(g.rogue.swords, 0);
+  assert.equal(g.clearedCount, 5);
+  assert.equal(g.points, 3); // 5 direct hits at half value, rounded up once.
+  const h = make(18, 'rogue');
+  h.board[63] = h.board[64] = 11;
+  h.board[65] = 7;
+  h.currentAttachment = 'lightning';
+  drop(h, 2, 11);
+  assert.deepEqual([h.points, h.energy, h.clearedCount], [4, 1, 4]);
+  assert.ok(h.attachments.every(a => a === null));
+});
+
+test('边角爆破不跨行，冰霜十字、棱镜变色和引力预览与落点一致', () => {
+  const b = Array(72).fill(1);
+  assert.deepEqual(new Set(boardOps.landing(b, 9, 63, 'blast').hits), new Set([54, 55, 63, 64]));
+  assert.deepEqual(new Set(boardOps.landing(b, 9, 10, 'frost').hits), new Set([1, 9, 10, 11, 19]));
+  for (const kind of ['prism', 'gravity']) {
+    const g = make(12, 'rogue');
+    g.board[63] = g.board[kind === 'prism' ? 64 : 68] = 10;
+    g.current = kind === 'prism' ? 11 : 10;
+    g.currentAttachment = kind;
+    const saved = g.snapshot();
+    assert.equal(g.previewDrop(2).matches.length, 3);
+    assert.deepEqual(g.snapshot(), saved);
+    drop(g, 2);
+    assert.equal(g.clearedCount, 3);
+  }
+});
+
+test('三阶段附着卡解锁、15% 共享概率上限、熔毁/雷暴/二次点火与机制卡', () => {
+  const g = make(501, 'rogue');
+  g.rogue.cards = ['attach_blast', 'attach_lightning', 'attach_prism', 'attach_frost', 'attach_gravity'];
+  g.rogue.nextDraftAt = 9999;
+  const m = g.settings.rogue;
+  assert.ok(m.totalAttachRate <= 0.1500001 && m.totalAttachRate > 0.14);
+  const sumRates = Object.values(m.attachRates).reduce((a, b) => a + b, 0);
+  assert.ok(Math.abs(sumRates - m.totalAttachRate) < 1e-9);
+  assert.equal(m.cap, 6); // 7 - 1 (attach_blast)
+
+  // Naturally rolled attachments only spawn on normal unfrozen tiles (never WILD or frozen)
+  let attached = 0;
+  for (let i = 0; i < 600; i++) {
+    const p = g.rollPiece();
+    if (p.attachment) {
+      attached++;
+      assert.ok(p.type !== WILD && !p.frozen);
+      assert.ok(boardOps.attachments.includes(p.attachment));
+    }
+  }
+  assert.ok(attached >= 40 && attached <= 140, 'unexpected attach count: ' + attached);
+
+  // Expanded blast (meltdown_protocol) hits distance-2 orthogonal cells +8 pts; secondary_ignition adds follow-up cross!
+  const b = Array(72).fill(1);
+  const expHits = boardOps.landing(b, 9, 40, 'blast', false, {}, { blastExpanded: true }).hits;
+  for (const idx of [22, 38, 42, 58]) assert.ok(expHits.includes(idx));
+  const lHits = boardOps.landing(b, 9, 4, 'lightning', false, {}, { lightningRange: 6 }).hits;
+  assert.equal(lHits.length, 6);
+
+  const gm = make(502, 'rogue');
+  gm.rogue.cards = ['attach_blast', 'meltdown_protocol', 'secondary_ignition'];
+  gm.rogue.nextDraftAt = 9999;
+  gm.board[rowStart(6, 9) + 4] = 1;
+  gm.board[rowStart(7, 9) + 2] = 2;
+  gm.currentAttachment = 'blast';
+  drop(gm, 4, 3);
+  assert.ok(gm.points >= 8); // meltdown_protocol +8 + blast hits
+
+  // Storm protocol gives full score +4 for lightning role/attachment hits
+  const gs = make(503, 'rogue');
+  gs.rogue.pool = [1, 2, 3, 4, 7];
+  gs.rogue.cards = ['attach_lightning', 'storm_protocol'];
+  gs.rogue.nextDraftAt = 9999;
+  gs.board[rowStart(7, 9) + 4] = 1;
+  gs.board[rowStart(6, 9) + 4] = 2;
+  gs.currentAttachment = 'lightning';
+  drop(gs, 4, 3);
+  assert.equal(gs.points, 2 + 4); // full length 2 + 4 storm boost
+
+  // Overload core bursts on full-energy skill and drains energy to 0
+  const go = make(504, 'rogue');
+  go.rogue.cards = ['overload_core'];
+  go.rogue.nextDraftAt = 9999;
+  go.board[rowStart(7, 9)] = 1; go.board[rowStart(7, 9) + 1] = 2;
+  go.board[rowStart(7, 9) + 4] = ROCK; go.rocks[rowStart(7, 9) + 4] = 2;
+  go.energy = go.settings.cap;
+  go.skill(1); go.pick(rowStart(7, 9)); go.pick(rowStart(7, 9) + 1); settle(go);
+  assert.equal(go.energy, 0);
+  assert.ok(go.points >= 12);
+
+  // Emergency repair breaks 1 rock (+3 pts) every 6 drops
+  const gr = make(505, 'rogue');
+  gr.rogue.cards = ['emergency_repair'];
+  gr.rogue.nextDraftAt = 9999;
+  gr.rogue.repairDrops = 5;
+  gr.board[rowStart(7, 9) + 8] = ROCK; gr.rocks[rowStart(7, 9) + 8] = 2;
+  drop(gr, 0, 1);
+  assert.equal(gr.board[rowStart(7, 9) + 8], 0);
+  assert.equal(gr.points, 3);
+
+  // Cross resonance triggers 3x3 blast on horizontal+vertical intersection
+  const gc = make(506, 'rogue');
+  gc.rogue.pool = [1, 2, 3, 4, 12];
+  gc.rogue.cards = ['cross_resonance'];
+  gc.rogue.nextDraftAt = 9999;
+  gc.board[rowStart(7, 9) + 4] = 12; gc.board[rowStart(6, 9) + 4] = 12;
+  gc.board[rowStart(7, 9) + 3] = 2; gc.board[rowStart(6, 9) + 3] = 3; gc.board[rowStart(5, 9) + 3] = 12;
+  gc.board[rowStart(7, 9) + 5] = 3; gc.board[rowStart(6, 9) + 5] = 2; gc.board[rowStart(5, 9) + 5] = 12;
+  gc.current = 12;
+  drop(gc, 4, 12);
+  assert.equal(gc.board[rowStart(6, 9) + 3], 0); // blasted by cross resonance!
+  assert.equal(gc.board[rowStart(6, 9) + 5], 0);
+});
+
+test('三阶段改变打法契约互斥：极限压缩、失重领域、孤注一掷、极寒领域', () => {
+  // 1) extreme_compress removes 2 pets (min 4) and disables Hold
+  const ge = make(601, 'rogue');
+  ge.rogue.pool = [1, 2, 3, 4, 5, 6];
+  ge.rogue.cards = ['hold_slot'];
+  ge.rogue.nextDraftAt = 9999;
+  ge.hold = 1;
+  ge.phase = 'draft'; ge.rogue.offer = ['extreme_compress'];
+  assert.ok(ge.chooseCard('extreme_compress'));
+  assert.equal(ge.rogue.pool.length, 4);
+  assert.equal(ge.settings.hold, false);
+  assert.equal(ge.hold, 0);
+  assert.ok(!OrbiRogue.candidateList(ge.rogue, ge.settings.rogue).some((c) => c.id === 'hold_warm'));
+
+  // 2) zero_g_domain disables Clear skill, reduces Flip cost by 2, refunds 1 energy, x2.2 score
+  const gz = make(602, 'rogue');
+  gz.rogue.cards = ['zero_g_domain'];
+  gz.rogue.nextDraftAt = 9999;
+  assert.equal(gz.settings.disabledSkills[2], true);
+  assert.equal(gz.settings.costs[1], 2);
+  assert.ok(!OrbiRogue.candidateList(gz.rogue, gz.settings.rogue).some((c) => c.id === 'double_sweep' || c.id === 'heat_sweep'));
+  gz.energy = 2;
+  gz.skill(2); settle(gz);
+  assert.equal(gz.energy, 1); // 2 - 2 + 1 refund
+
+  // 3) all_in_sweep clears 3 rows and disables Swap & Flip
+  const ga = make(603, 'rogue');
+  ga.rogue.cards = ['all_in_sweep'];
+  ga.rogue.nextDraftAt = 9999;
+  assert.deepEqual(ga.settings.disabledSkills, [true, true, false]);
+  assert.ok(!OrbiRogue.candidateList(ga.rogue, ga.settings.rogue).some((c) => c.id === 'nimble_swap' || c.id === 'zero_g_party'));
+  ga.board[rowStart(5, 9)] = 1;
+  ga.board[rowStart(6, 9)] = 2;
+  ga.board[rowStart(7, 9)] = 3;
+  ga.energy = ga.settings.costs[2];
+  ga.skill(3); settle(ga);
+  assert.equal(ga.board[rowStart(5, 9)], 0);
+  assert.equal(ga.board[rowStart(6, 9)], 0);
+  assert.equal(ga.board[rowStart(7, 9)], 0);
+
+  // 4) permafrost_domain enforces >= 24% iceRate and shocks on 2+ ice breaks
+  const gp = make(604, 'rogue');
+  gp.rogue.cards = ['permafrost_domain'];
+  gp.rogue.nextDraftAt = 9999;
+  assert.ok(gp.settings.iceRate >= 0.24);
+  gp.board[rowStart(7, 9) + 6] = 2;
+  gp.board[rowStart(6, 9) + 6] = 3;
+  gp.board[rowStart(7, 9)] = 1; gp.frozen[rowStart(7, 9)] = 1;
+  gp.board[rowStart(7, 9) + 1] = 1; gp.frozen[rowStart(7, 9) + 1] = 1;
+  gp.board[rowStart(7, 9) + 2] = 1;
+  gp.check(); settle(gp);
+  assert.equal(gp.board[rowStart(6, 9) + 6], 0); // permafrost shock hit highest column tip!
+});
+
+test('三阶段全部 13 项传奇进化前置校验、关键触发与智能选牌流派分析', () => {
+  const bot = rowStart(7, 9);
+
+  // Verify all 13 evolutions unlock only when prerequisites are met
+  for (const evo of OrbiRogue.EVOLUTION_CARDS) {
+    const g = make(700, 'rogue');
+    g.rogue.cards = [evo.requires[0]];
+    assert.equal(OrbiRogue.evolutionReady(evo, g.rogue.cards), false, evo.id + ' should not be ready');
+    g.rogue.cards = [...evo.requires];
+    assert.equal(OrbiRogue.evolutionReady(evo, g.rogue.cards), true, evo.id + ' should be ready');
+  }
+  // evo_12 strictly requires pet_12 + focused_vertical (per original Section 9)
+  assert.equal(OrbiRogue.evolutionReady(OrbiRogue.getCard('evo_12'), ['pet_12', 'global_vertical']), false);
+
+  // Evo 1: 墨魂映照 converts a tile on free swap natural match
+  const g1 = make(701, 'rogue');
+  g1.rogue.pool = [1, 2, 3, 4, 5];
+  g1.rogue.cards = ['pet_1', 'swap_master', 'evo_1'];
+  g1.rogue.nextDraftAt = 9999;
+  g1.rogue.freeSwap = 1;
+  g1.board.splice(bot, 4, 2, 2, 3, 2);
+  g1.board[bot + 7] = 4;
+  g1.skill(1); g1.pick(bot + 2); g1.pick(bot + 3); settle(g1);
+  assert.equal(g1.board[bot + 7], 2);
+
+  // Evo 3: 黄昏余烬 blasts 3x3 after dusk
+  const g3 = make(703, 'rogue');
+  g3.rogue.pool = [1, 2, 3, 4, 5];
+  g3.rogue.cards = ['pet_3', 'attach_blast', 'evo_3'];
+  g3.rogue.nextDraftAt = 9999;
+  g3.rogue.laevCount = 3;
+  g3.board[bot + 6] = 1; g3.board[bot + 7] = 2; g3.board[bot + 8] = 4;
+  g3.board.splice(bot, 3, 3, 3, 3);
+  g3.check(); settle(g3);
+  assert.equal(g3.board[bot + 7], 0);
+
+  // Evo 4: 大当家盯着呢！auto-tornado rescues overflowing col (15-drop cooldown)
+  const g4 = make(704, 'rogue');
+  g4.rogue.pool = [1, 2, 3, 4, 5];
+  g4.rogue.cards = ['pet_4', 'aegis_shield', 'evo_4'];
+  g4.rogue.nextDraftAt = 9999;
+  for (let r = 0; r < ROWS; r++) g4.board[rowStart(r, 9) + 8] = (r % 2) + 1;
+  g4.check(); settle(g4);
+  assert.equal(g4.board[8], 0);
+  assert.equal(g4.rogue.evo4Cooldown, 15);
+
+  // Evo 5: 速冻仔 gives frost attachment every 6 ice breaks
+  const g5 = make(705, 'rogue');
+  g5.rogue.pool = [1, 2, 3, 4, 5];
+  g5.rogue.cards = ['pet_5', 'attach_frost', 'evo_5'];
+  g5.rogue.nextDraftAt = 9999;
+  g5.next = 2; g5.nextFrozen = false; g5.nextAttachment = null;
+  g5.applyIceBreakRewards(6);
+  assert.equal(g5.nextAttachment, 'frost');
+
+  // Evo 7: 天理合真 hits adjacent columns alongside main golden lightning column
+  const g7 = make(707, 'rogue');
+  g7.rogue.pool = [1, 2, 3, 4, 7];
+  g7.rogue.cards = ['pet_7', 'attach_lightning', 'evo_7'];
+  g7.rogue.nextDraftAt = 9999;
+  for (let r = 0; r < ROWS; r++) g7.board[rowStart(r, 9) + 7] = (r % 2) + 1;
+  g7.board[rowStart(6, 9) + 6] = 4;
+  g7.board[rowStart(6, 9) + 8] = 5;
+  g7.rogue.swords = 2;
+  g7.board.splice(bot, 3, 7, 7, 7);
+  g7.check(); settle(g7);
+  assert.equal(g7.board[rowStart(6, 9) + 6], 0);
+  assert.equal(g7.board[rowStart(6, 9) + 8], 0);
+
+  // Evo 11: 安可演出 extends singing by +2 drops & +2 waves on 3 combo (once)
+  const g11 = make(711, 'rogue');
+  g11.rogue.pool = [1, 2, 3, 4, 11];
+  g11.rogue.cards = ['pet_11', 'combo_score', 'evo_11'];
+  g11.rogue.nextDraftAt = 9999;
+  g11.rogue.linuoSingDrops = 2;
+  g11.rogue.linuoSingWaves = 1;
+  g11.combo = 2;
+  g11.board.splice(bot, 3, 1, 1, 1);
+  g11.check(); settle(g11);
+  assert.equal(g11.rogue.linuoExtended, true);
+  assert.equal(g11.rogue.linuoSingDrops, 4);
+  assert.equal(g11.rogue.linuoSingWaves, 2); // 1 - 1 wave + 2 encore!
+
+  // Evo 12: 冽风霜 triggers cross slash ONLY on vertical 4+ match (per original Section 5.2 / 9)
+  const g12 = make(712, 'rogue');
+  g12.rogue.pool = [1, 2, 3, 4, 12];
+  g12.rogue.cards = ['pet_12', 'focused_vertical', 'evo_12'];
+  g12.rogue.nextDraftAt = 9999;
+  g12.board[rowStart(5, 9) + 4] = 12;
+  g12.board[rowStart(6, 9) + 4] = 12;
+  g12.board[rowStart(7, 9) + 4] = 12;
+  g12.board[rowStart(7, 9) + 2] = 4; g12.board[rowStart(6, 9) + 2] = 2;
+  g12.board[rowStart(7, 9) + 6] = 4; g12.board[rowStart(6, 9) + 6] = 3;
+  g12.check(); settle(g12);
+  // 3-match must NOT trigger cross slash (side tiles stay supported at row 6)
+  assert.equal(g12.board[rowStart(6, 9) + 2], 2);
+  assert.equal(g12.board[rowStart(6, 9) + 6], 3);
+  // 4-match MUST trigger cross slash (midR = floor((4+7)/2) = 5)
+  g12.board[rowStart(4, 9) + 4] = 12;
+  g12.board[rowStart(5, 9) + 4] = 12;
+  g12.board[rowStart(6, 9) + 4] = 12;
+  g12.board[rowStart(7, 9) + 4] = 12;
+  g12.board[rowStart(6, 9) + 2] = 1; g12.board[rowStart(5, 9) + 2] = 2;
+  g12.board[rowStart(6, 9) + 6] = 1; g12.board[rowStart(5, 9) + 6] = 3;
+  g12.check(); settle(g12);
+  assert.equal(g12.board[rowStart(5, 9) + 2], 0);
+  assert.equal(g12.board[rowStart(5, 9) + 6], 0);
+  assert.equal(g12.board[rowStart(6, 9) + 2], 1);
+  assert.equal(g12.board[rowStart(6, 9) + 6], 1);
+
+  // Evo 13: 循环协议 chains to 4 targets + grants +1 sword to Zhuang Fangyi
+  const g13 = make(713, 'rogue');
+  g13.rogue.pool = [1, 2, 7, 4, 13];
+  g13.rogue.cards = ['pet_13', 'super_cap', 'evo_13'];
+  g13.rogue.nextDraftAt = 9999;
+  g13.board[bot + 5] = 2; g13.marks[bot + 5] = 'conduct';
+  g13.board[bot + 6] = 3; g13.board[bot + 7] = 4; g13.board[bot + 8] = 5;
+  g13.board.splice(bot + 2, 3, 1, 1, 1);
+  g13.check(); settle(g13);
+  assert.equal(g13.board[bot + 8], 0);
+  assert.equal(g13.rogue.swords, 1);
+
+  // Archetype analysis & round-10 guaranteed ready evolution offer
+  const ga = make(799, 'rogue');
+  ga.rogue.pool = [1, 2, 3, 7, 13];
+  ga.rogue.cards = ['pet_7', 'attach_lightning'];
+  const analysis = OrbiRogue.analyzeBuild(ga.rogue);
+  assert.equal(analysis.primary.id, 'thunder');
+  assert.ok(analysis.readyEvolutions.some((e) => e.id === 'evo_7'));
+  const syn = OrbiRogue.cardSynergies(ga.rogue, 'evo_7');
+  assert.ok(syn.recipeLine.includes('庄方宜'));
+  ga.rogue.draftCount = 9; // round 10
+  const offer10 = OrbiRogue.rollOffer(ga.rogue, () => ga.rand());
+  assert.ok(offer10.offer.includes('evo_7'));
+  // Round 2 guarantees a pet upgrade card
+  const gb = make(800, 'rogue');
+  gb.rogue.draftCount = 1;
+  const offer2 = OrbiRogue.rollOffer(gb.rogue, () => gb.rand());
+  assert.ok(offer2.offer.some((id) => OrbiRogue.getCard(id).cat === 'pet'));
+});
+
+test('四阶段语音系统：13 角色 129 条音频清单完整、优先级抢占、冷却与 BGM 压低', () => {
+  const voiceDir = path.resolve(__dirname, '../assets/voices');
+  assert.equal(Object.keys(OrbiVoices.CATALOG).length, 13);
+  let totalClips = 0;
+  for (let id = 1; id <= 13; id++) {
+    const entry = OrbiVoices.CATALOG[String(id)];
+    assert.ok(entry && entry.clips, 'missing catalog entry ' + id);
+    for (const cat of ['enter', 'skill', 'ult', 'special']) {
+      assert.ok(entry.clips[cat].length >= 1, `p${id} missing ${cat}`);
+      for (const clip of entry.clips[cat]) {
+        const fp = path.join(voiceDir, clip.file);
+        assert.ok(fs.existsSync(fp) && fs.statSync(fp).size > 1000, 'missing audio file ' + fp);
+        totalClips++;
+      }
+    }
+  }
+  assert.equal(totalClips, 129);
+
+  // Mock audio lifecycle
+  let clock = 10000;
+  let enabled = true;
+  let ducks = 0;
+  let unducks = 0;
+  const created = [];
+  const player = OrbiVoices.createPlayer({
+    isEnabled: () => enabled,
+    getVolume: () => 0.8,
+    onDuck: () => ducks++,
+    onUnduck: () => unducks++,
+    now: () => clock,
+    createAudio: (src) => {
+      const listeners = {};
+      const a = {
+        src, volume: 1, currentTime: 0, paused: true,
+        addEventListener: (ev, fn) => { listeners[ev] = fn; },
+        removeEventListener: (ev) => { delete listeners[ev]; },
+        play: () => { a.paused = false; return Promise.resolve(); },
+        pause: () => { a.paused = true; },
+        _end: () => listeners.ended?.(),
+      };
+      created.push(a);
+      return a;
+    },
+  });
+
+  // Disabled -> no-op for play(), allowed for preview()
+  enabled = false;
+  assert.equal(player.play(7, 'ult'), null);
+  assert.ok(player.preview(7, 'ult', 0));
+  assert.equal(ducks, 1);
+  player.stop();
+  assert.equal(unducks, 1);
+
+  // Skill plays, lower/same priority skipped while active, ult preempts skill without unduck flicker
+  enabled = true;
+  const r1 = player.play(7, 'skill');
+  assert.ok(r1);
+  assert.equal(player.play(3, 'skill'), null);
+  const r2 = player.play(7, 'ult');
+  assert.ok(r2);
+  assert.equal(ducks, 2); // did not unduck+reduck on preemption
+  assert.equal(unducks, 1);
+  created[created.length - 1]._end();
+  assert.equal(unducks, 2);
+  assert.equal(player.isPlaying(), false);
+
+  // Cooldowns: global 1.6s, per-pet 6s (preview bypasses cooldown)
+  clock += 500;
+  assert.equal(player.play(3, 'skill'), null);
+  clock += 2000;
+  assert.ok(player.play(3, 'skill'));
+  created[created.length - 1]._end();
+  clock += 2000;
+  assert.equal(player.play(3, 'skill'), null); // per-pet cooldown still active
+  assert.ok(player.preview(3, 'skill'));
+  player.stop();
+});
+
+test('四阶段图鉴系统：角色/卡牌/流派统计、首提附着、防脏数据与无永久数值加成', () => {
+  const st = OrbiCodex.normalize({
+    pets: { 1: { seen: true, cleared: -5, ults: 'bad' } },
+    cards: { nonexistent_card: { seen: true, picked: 9 }, pet_7: { seen: true, picked: 2 } },
+    archetypes: { bogus: { wins: 3 }, thunder: { wins: 1, bestScore: 1550 } },
+    seenAttachTips: { blast: true, fake: true },
+  });
+  assert.equal(st.pets['1'].seen, true);
+  assert.equal(st.pets['1'].cleared, 0);
+  assert.equal(st.pets['1'].ults, 0);
+  assert.equal(st.cards.nonexistent_card, undefined);
+  assert.equal(st.cards.pet_7.picked, 2);
+  assert.equal(st.archetypes.bogus, undefined);
+  assert.equal(st.archetypes.thunder.wins, 1);
+  assert.equal(st.seenAttachTips.fake, undefined);
+
+  OrbiCodex.recordSquad(st, [1, 2, 7, 12, 13], true);
+  OrbiCodex.recordWave(st, { 7: 3, 13: 3 }, 120);
+  OrbiCodex.recordRoleProc(st, 7);
+  OrbiCodex.recordCardOffer(st, ['pet_7', 'attach_lightning', 'invite_4']);
+  OrbiCodex.recordCardPick(st, 'attach_lightning');
+  assert.equal(OrbiCodex.markAttachTip(st, 'lightning'), true);
+  assert.equal(OrbiCodex.markAttachTip(st, 'lightning'), false);
+
+  const g = make(901, 'rogue');
+  g.rogue.pool = [1, 2, 7, 12, 13];
+  g.rogue.cards = ['pet_7', 'attach_lightning', 'wild_contract'];
+  OrbiCodex.recordRunEnd(st, g.rogue, 1620, false, OrbiRogue.analyzeBuild(g.rogue));
+  assert.equal(st.pets['7'].bestRunScore, 1620);
+  assert.equal(st.pets['7'].wins, 0);
+
+  OrbiCodex.recordRunEnd(st, g.rogue, 1680, true, OrbiRogue.analyzeBuild(g.rogue));
+  assert.equal(st.pets['7'].wins, 1);
+  assert.equal(st.pets['9'].wins, 1);
+  assert.equal(st.cards.pet_7.wins, 1);
+  assert.equal(st.archetypes.thunder.wins, 2);
+  assert.equal(st.archetypes.thunder.bestScore, 1680);
+
+  const sum = OrbiCodex.summary(st);
+  assert.equal(sum.petsUnlocked, 6);
+  assert.equal(sum.petsTotal, 13);
+  assert.equal(sum.cardsTotal, OrbiRogue.STATIC_CARDS.length);
+  assert.equal(sum.archetypesWon, 1);
+});
+
+test('四阶段 10 项新成就与遥测触发：仅零号委托生效且进度准确', () => {
+  const state = OrbiAchievements.normalize(null);
+  const gr = make(950, 'rogue');
+  gr.freeFlipsUsed = 5;
+
+  const r1 = OrbiAchievements.evaluate(state, 'roleEffect', { kind: 'pet7_col', clearedInMainCol: 8 }, gr, 1000).map((a) => a.id);
+  assert.ok(r1.includes('rogue_thunder_col'));
+  assert.ok(r1.includes('rogue_full_col'));
+  assert.ok(OrbiAchievements.evaluate(state, 'roleEffect', { kind: 'pet3_dusk', targets: [0, 1, 2, 3, 4, 5, 6, 7] }, gr, 1001).some((a) => a.id === 'rogue_dusk_8'));
+  assert.ok(OrbiAchievements.evaluate(state, 'rogueProc', { id: 'evo_11' }, gr, 1002).some((a) => a.id === 'rogue_encore'));
+  assert.ok(OrbiAchievements.evaluate(state, 'blastProc', 3, gr, 1003).some((a) => a.id === 'rogue_blast_3'));
+
+  const wIds = OrbiAchievements.evaluate(
+    state,
+    'wave',
+    { removedCount: 5, combo: 3, direct: false, hasIntersection: true, actionFreeTag: 'freeSwap', countsByPet: { 12: 5 } },
+    gr,
+    1004,
+  ).map((a) => a.id);
+  assert.ok(wIds.includes('rogue_cross_match'));
+  assert.ok(wIds.includes('rogue_ink_combo_3'));
+  assert.ok(wIds.includes('rogue_free_flips_5'));
+
+  const cIds = OrbiAchievements.evaluate(state, 'codex', { petsUnlocked: 13, archetypesWon: 5 }, gr, 1005).map((a) => a.id);
+  assert.ok(cIds.includes('codex_all_pets'));
+  assert.ok(cIds.includes('codex_5_archs'));
+  assert.deepEqual(OrbiAchievements.progress(state, OrbiAchievements.BY_ID.codex_all_pets), { current: 13, target: 13 });
+  assert.deepEqual(OrbiAchievements.progress(state, OrbiAchievements.BY_ID.codex_5_archs), { current: 5, target: 5 });
+
+  // Non-rogue classic mode never triggers rogue_free_flips_5
+  const state2 = OrbiAchievements.normalize(null);
+  const gc = make(951, 'classic');
+  gc.freeFlipsUsed = 9;
+  assert.equal(OrbiAchievements.evaluate(state2, 'score', [0, 1, 2], gc, 1006).some((a) => a.id === 'rogue_free_flips_5'), false);
+
+  // Real OrbiGame telemetry: cross intersection + countsByPet
+  const evs = [];
+  const gt = new OrbiGame((n, v) => evs.push([n, v]), 952, 'rogue');
+  gt.reset('aim', 'rogue', 952);
+  gt.rogue.pool = [1, 2, 3, 4, 12];
+  gt.rogue.nextDraftAt = 9999;
+  gt.board[rowStart(7, 9) + 4] = 12; gt.board[rowStart(6, 9) + 4] = 12;
+  gt.board[rowStart(7, 9) + 3] = 2; gt.board[rowStart(6, 9) + 3] = 3; gt.board[rowStart(5, 9) + 3] = 12;
+  gt.board[rowStart(7, 9) + 5] = 3; gt.board[rowStart(6, 9) + 5] = 2; gt.board[rowStart(5, 9) + 5] = 12;
+  gt.current = 12;
+  drop(gt, 4, 12);
+  const waveEv = evs.find(([n]) => n === 'wave')?.[1];
+  assert.ok(waveEv && waveEv.hasIntersection === true);
+  assert.equal(waveEv.countsByPet[12], 5);
+});
+
+test('五阶段蒙特卡洛模拟器健康度、确定性复现与增援牌流派分析回归', () => {
+  const OrbiSim = require('../tools/simulate.js');
+  // Regression for real crash bug found by Monte Carlo: invite_<id> cards have no arch
+  const gi = make(990, 'rogue');
+  gi.rogue.pool = [1, 2, 3, 4, 5, 6];
+  gi.rogue.cards = ['invite_6'];
+  const an = OrbiRogue.analyzeBuild(gi.rogue);
+  assert.ok(an.primary && OrbiRogue.ARCHETYPES[an.primary.id]);
+  assert.ok(an.tags.every((t) => !!t && !!OrbiRogue.ARCHETYPES[t.id]));
+  assert.ok(OrbiRogue.rollOffer(gi.rogue, () => gi.rand()).offer.length >= 3);
+
+  // Determinism & zero stalls across all 4 AI profiles
+  for (const tier of OrbiSim.TIER_ORDER) {
+    const r1 = OrbiSim.runGame(12345, tier);
+    const r2 = OrbiSim.runGame(12345, tier);
+    assert.equal(r1.stalled, false, tier + ' stalled');
+    assert.equal(r1.points, r2.points);
+    assert.equal(r1.drops, r2.drops);
+    assert.equal(r1.won, r2.won);
+    assert.ok(Number.isFinite(r1.points) && r1.drops >= 0);
+  }
 });

@@ -1,14 +1,19 @@
 'use strict';
 // Cache only this game's resources, even on a shared github.io origin.
 const prefix = 'orbipom:' + self.registration.scope + ':';
-const cacheName = prefix + '11';
+const cacheName = prefix + '17';
+importScripts('./src/pets.js');
 const files = [
+  './src/pets.js',
+  './src/board.js',
   './index.html',
   './style.css',
   './manifest.json',
   './src/roguelike.js',
   './src/game.js',
   './src/achievements.js',
+  './src/voices.js',
+  './src/codex.js',
   './src/app.js',
   './src/vga.js',
   './assets/vga.png',
@@ -25,12 +30,13 @@ const files = [
   './assets/bg-aurora-rail.webp',
   './assets/bg-lantern-river.webp',
   './assets/title.webp',
-  ...Array.from({ length: 9 }, (_, n) => './assets/p' + (n + 1) + '.webp'),
+  ...OrbiPets.catalog.map(p => p.src),
 ];
 // BGM is cached on demand after first playback so initial install stays fast.
 const runtimeFiles = ['./assets/bgm-xiangjianhuan.mp3'];
 const full = (path) => new URL(path, self.registration.scope).href;
 const known = new Set([...files, ...runtimeFiles].map(full));
+const voicePrefix = full('./assets/voices/');
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
@@ -63,7 +69,8 @@ self.addEventListener('fetch', (event) => {
   req.search = '';
   req.hash = '';
   const key = req.href === full('./') ? full('./index.html') : req.href;
-  if (!known.has(key)) return;
+  const isVoiceAsset = key.startsWith(voicePrefix) && (key.endsWith('.mp3') || key.endsWith('/manifest.json'));
+  if (!known.has(key) && !isVoiceAsset) return;
   event.respondWith(
     (async () => {
       const cache = await caches.open(cacheName);

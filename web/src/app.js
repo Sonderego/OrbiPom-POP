@@ -8,15 +8,14 @@ const board = $('board'),
 const modal = $('modal');
 const reduced = matchMedia('(prefers-reduced-motion:reduce)');
 const touch = () => matchMedia('(pointer:coarse)').matches;
-const { awaken, sound, setBgm, suspendBgm, duckBgm } = OrbiAudio;
-const pets = [
-  null,
-  ...Array.from({ length: 9 }, (_, i) => {
-    const img = new Image();
-    img.src = './assets/p' + (i + 1) + '.webp';
-    return img;
-  }),
-];
+const { awaken, sound, setBgm, suspendBgm, duckBgm, setVoiceDuck } = OrbiAudio;
+const pets = [];
+for (const pet of OrbiPets.catalog) {
+  const img = new Image();
+  img.src = pet.src;
+  img.alt = pet.name;
+  pets[pet.id] = img;
+}
 const ALL_MODES = ['growth', 'rogue', 'daily', 'blitz', 'classic'];
 const modeName = (m, daily = '') =>
   m === 'classic'
@@ -40,7 +39,7 @@ const shortModeLabel = (m) =>
         : m === 'daily'
           ? '今日最高'
           : '挑战最高';
-const petNames = ['', '祀', '洛茜', '莱万汀', '汤汤', '伊冯', '诀', '庄方宜', '提弗洛斯', '管理员'];
+const petNames = OrbiPets.names;
 const backgrounds = [
   { id: 'christmas', name: '圣诞夜', mood: '飘雪', src: './assets/bg-christmas.webp' },
   { id: 'maple-onsen', name: '秋枫温泉', mood: '落枫', src: './assets/bg-maple-onsen.webp' },
@@ -125,6 +124,119 @@ let quiet = read('mute', '0') === '1',
   bgmOn = read('bgm', '1') !== '0',
   checkpoint = readJSON('checkpoint');
 if (!OrbiGame.valid(checkpoint)) checkpoint = null;
+
+// Phase 4 preferences, voice player & codex (zero permanent stat buffs).
+const DEFAULT_PREFS = {
+  voiceEnabled: true,
+  voiceVolume: 0.9,
+  animLevel: 'full',
+  shakeEnabled: true,
+  particleQuality: 'high',
+  abilityBarMode: 'auto',
+  verticalHint: true,
+  attachTipMode: 'first',
+};
+const rawPrefs = readJSON('prefs');
+const prefs = {
+  voiceEnabled: typeof rawPrefs?.voiceEnabled === 'boolean' ? rawPrefs.voiceEnabled : DEFAULT_PREFS.voiceEnabled,
+  voiceVolume: Number.isFinite(rawPrefs?.voiceVolume) ? Math.max(0, Math.min(1, rawPrefs.voiceVolume)) : DEFAULT_PREFS.voiceVolume,
+  animLevel: ['full', 'compact', 'minimal'].includes(rawPrefs?.animLevel) ? rawPrefs.animLevel : DEFAULT_PREFS.animLevel,
+  shakeEnabled: typeof rawPrefs?.shakeEnabled === 'boolean' ? rawPrefs.shakeEnabled : DEFAULT_PREFS.shakeEnabled,
+  particleQuality: ['high', 'medium', 'low'].includes(rawPrefs?.particleQuality) ? rawPrefs.particleQuality : DEFAULT_PREFS.particleQuality,
+  abilityBarMode: ['auto', 'always', 'collapsed'].includes(rawPrefs?.abilityBarMode) ? rawPrefs.abilityBarMode : DEFAULT_PREFS.abilityBarMode,
+  verticalHint: typeof rawPrefs?.verticalHint === 'boolean' ? rawPrefs.verticalHint : DEFAULT_PREFS.verticalHint,
+  attachTipMode: ['first', 'always', 'off'].includes(rawPrefs?.attachTipMode) ? rawPrefs.attachTipMode : DEFAULT_PREFS.attachTipMode,
+};
+const savePrefs = () => save('prefs', JSON.stringify(prefs));
+let codexState = OrbiCodex.normalize(readJSON('codex'));
+let codexTab = 'pets';
+let codexCardFilter = 'all';
+let statusExpanded = false;
+let lastTipDropKey = '';
+let evoOverlayTimer = 0;
+const voices = OrbiVoices.createPlayer({
+  isEnabled: () => prefs.voiceEnabled && !quiet,
+  getVolume: () => prefs.voiceVolume,
+  onDuck: () => setVoiceDuck(true),
+  onUnduck: () => setVoiceDuck(false),
+});
+let achDirty = false;
+let codexDirty = false;
+function flushStorage() {
+  if (achDirty) {
+    achDirty = false;
+    save('achievements', JSON.stringify(achState));
+  }
+  if (codexDirty) {
+    codexDirty = false;
+    save('codex', JSON.stringify(codexState));
+  }
+}
+function saveCodex(immediate = false) {
+  if (immediate) {
+    codexDirty = false;
+    save('codex', JSON.stringify(codexState));
+  } else {
+    codexDirty = true;
+  }
+  checkAchievements('codex', OrbiCodex.summary(codexState));
+}
+const ATTACH_TIP_TEXT = {
+  blast: '💣 爆破附着：落地引发九宫格爆炸（摧毁冰封与岩石）',
+  lightning: '⚡ 雷电附着：落地向下贯穿雷击（最多 4 格）',
+  prism: '🌈 棱镜附着：落地同化为相邻最多的常规角色',
+  frost: '❄️ 冰霜附着：落地十字攻击并破冰',
+  gravity: '🌀 引力附着：落地将同排附近团团向中心拉拢',
+};
+function vfxDuration(base) {
+  return Math.round(base * (prefs.animLevel === 'minimal' ? 0.35 : prefs.animLevel === 'compact' ? 0.62 : 1));
+}
+function showEvoOverlay(card) {
+  if (!card || prefs.animLevel === 'minimal') return;
+  const el = $('evoOverlay');
+  if (!el) return;
+  const reqNames = (card.requires || []).map((id) => OrbiRogue.getCard(id)?.name || id);
+  el.replaceChildren();
+  const boxEl = document.createElement('div');
+  boxEl.className = 'evoCardBox';
+  const badge = document.createElement('div');
+  badge.className = 'evoBadge';
+  badge.textContent = '✨ 传奇进化达成 ✨';
+  if (reqNames.length) {
+    const ins = document.createElement('div');
+    ins.className = 'evoInputs';
+    reqNames.forEach((n, idx) => {
+      if (idx > 0) {
+        const plus = document.createTextNode('+');
+        ins.append(plus);
+      }
+      const sp = document.createElement('span');
+      sp.textContent = n;
+      ins.append(sp);
+    });
+    boxEl.append(badge, ins);
+  } else {
+    boxEl.append(badge);
+  }
+  const title = document.createElement('b');
+  title.className = 'evoTitle';
+  title.textContent = (card.icon || '✨') + ' ' + card.name;
+  const sub = document.createElement('div');
+  sub.className = 'evoSub';
+  sub.textContent = card.benefit || '';
+  boxEl.append(title, sub);
+  el.append(boxEl);
+  el.hidden = false;
+  el.style.animation = 'none';
+  boxEl.style.animation = 'none';
+  void el.offsetWidth;
+  el.style.animation = '';
+  boxEl.style.animation = '';
+  clearTimeout(evoOverlayTimer);
+  evoOverlayTimer = setTimeout(() => {
+    el.hidden = true;
+  }, vfxDuration(2400));
+}
 let historyTab = 'all';
 let finalRecord,
   copyTimer,
@@ -137,8 +249,13 @@ function activeMode() {
   if (g && g.phase !== 'menu') return g.mode;
   return checkpoint ? checkpoint.mode : selected;
 }
-function saveAch() {
-  save('achievements', JSON.stringify(achState));
+function saveAch(immediate = false) {
+  if (immediate) {
+    achDirty = false;
+    save('achievements', JSON.stringify(achState));
+  } else {
+    achDirty = true;
+  }
   $('achBadge').textContent = String(Object.keys(achState.unlocked).length);
 }
 function pumpAchToast() {
@@ -158,7 +275,7 @@ function pumpAchToast() {
 }
 function checkAchievements(eventName, payload) {
   const newly = OrbiAchievements.evaluate(achState, eventName, payload, g);
-  saveAch();
+  saveAch(newly.length > 0 || eventName === 'victory' || eventName === 'over');
   if (newly.length) {
     achQueue.push(...newly);
     pumpAchToast();
@@ -288,12 +405,16 @@ function finish() {
     ...(holdsUsed ? { holdsUsed } : {}),
     ...(blitzAddedMs ? { blitzAddedMs } : {}),
     ...(rogue
-      ? {
-          rogueCards: rogue.cards.length,
-          rogueWon: !!rogue.won,
-          roguePool: rogue.pool.slice(),
-          rogueWild: !!g.settings.wild,
-        }
+      ? (() => {
+          const analysis = OrbiRogue.analyzeBuild(rogue);
+          return {
+            rogueCards: rogue.cards.length,
+            rogueWon: !!rogue.won,
+            roguePool: rogue.pool.slice(),
+            rogueWild: !!g.settings.wild,
+            rogueArch: analysis.primary.icon + ' ' + analysis.primary.title,
+          };
+        })()
       : {}),
     date: Date.now(),
   };
@@ -353,6 +474,7 @@ function showRecords() {
     const detail = document.createElement('small');
     const extras = [];
     if (r.rogueWon) extras.push('🏆 通关');
+    if (r.rogueArch) extras.push(r.rogueArch);
     if (r.rogueCards) extras.push(r.rogueCards + ' 张卡');
     if (r.blitzAddedMs) extras.push('加时 +' + Math.round(r.blitzAddedMs / 1000) + 's');
     if (r.iceBroken) extras.push('破冰 ' + r.iceBroken);
@@ -393,7 +515,7 @@ const modeIntro = {
   daily: '每天北京时间零点换一副牌。今天所有人的出场顺序相同。',
   blitz: '120 秒内尽量多拿分，开局有 3 能量。连消 2、3、4 波以上分别加 2、4、6 秒，最多存 120 秒。',
   classic: '沿用 Nexys A7 的 8 列棋盘、5 种伙伴。每只 1 分，能量上限 7，没有暂存和连击加分。',
-  rogue: '随机 5 位伙伴开局。20 分首次选牌，点牌预选，再确认加入。达到 1000 分即可通关。',
+  rogue: '从 12 位伙伴中随机选 5 位开局（含天生能力、专属强化与传奇进化）。20 分首次选牌，共 12 轮，1500 分通关解锁无尽。',
 };
 function updateDailyMeta() {
   const mode = activeMode();
@@ -402,7 +524,7 @@ function updateDailyMeta() {
     growth: '横排 3 只起消 · 竖排不消 · 得分解锁新伙伴',
     daily: formatDailyCountdown(),
     blitz: '120 秒冲分 · 连击加时 · 开局 3 能量',
-    rogue: '20 分首次选牌 · 1000 分通关解锁无尽',
+    rogue: '20 分首次选牌 · 1500 分通关解锁无尽',
     classic: '',
   }[mode];
 }
@@ -451,8 +573,8 @@ function renderHelp() {
   list.replaceChildren();
   const skillsInfo = [
     ['换位', '依次点选两只或将一只拖到另一只上。再按换位取消。'],
-    ['重力反转', '全盘上浮，在顶部消除，落回后再检查一次。'],
-    ['清底行', '直接移除最下面' + ((cfg.rogue || cfg).clearRowsCount === 2 ? '两行' : '一行') + '，只计分，不提供基础充能。'],
+    ['重力反转', g.baseGravityUp ? '重力异常中：临时向下压实并检查消除，结束后回到向上。' : '全盘上浮，在顶部消除，落回后再检查一次。'],
+    [g.baseGravityUp ? '清顶行' : '清底行', '直接移除承重侧' + ((cfg.rogue || cfg).clearRowsCount === 2 ? '两行' : '一行') + '，只计分，不提供基础充能。'],
   ];
   skillsInfo.forEach(([name, desc], i) => {
     if (cfg.disabledSkills[i]) return;
@@ -467,7 +589,7 @@ function renderHelp() {
   if (classic) {
     $('advancedRule').textContent = '本模式源自 Nexys A7-100T FPGA 课程作品。可在首页或暂停菜单打开 VGA 复古视效，给棋盘加上扫描线和像素边框。';
   } else if (rogue) {
-    $('advancedRule').textContent = '点另一张可改选。重抽会清除预选，查看卡组不会。第 3、6、9 轮是契约轮，注意卡面代价。暂存、连击奖励、百搭和冰封都由卡牌决定。通关后可结算，或领取赐福继续无尽模式。';
+    $('advancedRule').textContent = '13 位角色均有天生能力与专属强化牌。陈千语天生支持纵消；「定向训练」可再赋予最多 2 位伙伴，「纵向突破」开放全局纵消（交叉只算一次）。环境随分数与投放次数升阶（Ⅰ~Ⅶ），引入冰封、岩石（相邻自然消除 2 次碎裂，技能/爆炸瞬碎）与 6 种预告事件；重力异常期间持续向上投放 5 次，红线翻至底部。';
   } else {
     const [a, b, c, d] = cfg.milestones;
     $('advancedRule').textContent =
@@ -483,6 +605,16 @@ function renderHelp() {
     'P 暂停，暂停时按 R 重开。';
 }
 function menuState() {
+  const lineup = (checkpoint?.mode || selected) === 'rogue'
+    ? [6, 10, 7, 11, 1, 12, 9, 13, 8]
+    : [6, 3, 7, 2, 1, 5, 9, 4, 8];
+  document.querySelectorAll('#gang img').forEach((img, i) => {
+    const pet = pets[lineup[i]];
+    if (img.src !== pet.src) {
+      img.src = pet.src;
+      img.alt = pet.alt;
+    }
+  });
   $('saved').hidden = $('fresh').hidden = !checkpoint;
   $('modes').hidden = !!checkpoint;
   $('startText').textContent = checkpoint
@@ -519,6 +651,8 @@ let g,
   particles = [],
   spring = [],
   fly = [],
+  vfx = [],
+  stageBannerTimer = 0,
   bonusUntil = 0,
   comboTimer = 0,
   toastTimer = 0;
@@ -553,7 +687,7 @@ for (let i = 0; i < 44; i++) {
 for (let i = 0; i < 16; i++) $('meter').append(document.createElement('i'));
 const skills = Array.from(document.querySelectorAll('.skill'));
 function triggerShake(amp = 5, dur = 180) {
-  if (reduced.matches) return;
+  if (!prefs.shakeEnabled || reduced.matches) return;
   if (!shake || amp >= shake.amp) shake = { t: time, dur, amp };
 }
 function soundButton() {
@@ -564,6 +698,7 @@ function soundButton() {
     .querySelector('use')
     .setAttribute('href', quiet ? '#mute' : '#sound');
   OrbiAudio.mute(quiet);
+  if (quiet) voices.stop();
 }
 function bgmButton() {
   const label = bgmOn ? '关闭背景音乐（相见欢）' : '开启背景音乐（相见欢）';
@@ -711,6 +846,67 @@ function syncRogueBar() {
       squadEl.append(img);
     }
   }
+  const stageEl = $('rogueStage');
+  stageEl.hidden = false;
+  stageEl.textContent = m.stageDef.roman + ' ' + m.stageDef.name;
+  stageEl.title = m.stageDef.desc;
+  const evEl = $('rogueEvent');
+  if (r.activeEvent) {
+    const meta = OrbiRogue.ENV_EVENTS[r.activeEvent.type];
+    evEl.hidden = false;
+    evEl.className = 'rogueEvent active';
+    evEl.textContent = (meta?.icon || '⚠') + ' ' + (meta?.name || '') + ' · 剩' + r.activeEvent.dropsLeft + '投';
+    evEl.title = meta?.desc || '';
+  } else if (r.telegraph) {
+    const meta = OrbiRogue.ENV_EVENTS[r.telegraph.type];
+    evEl.hidden = false;
+    evEl.className = 'rogueEvent';
+    const colTxt = r.telegraph.targetCol !== undefined ? ' 第' + (r.telegraph.targetCol + 1) + '列' : '';
+    evEl.textContent = '预警 ' + (meta?.icon || '!') + (meta?.name || '') + colTxt + ' ' + r.telegraph.dropsLeft + '投后';
+    evEl.title = meta?.desc || '';
+  } else {
+    evEl.hidden = true;
+  }
+  // Compact live ability counters (respects prefs.abilityBarMode: auto / always / collapsed)
+  const stEl = $('rogueStatus');
+  if (prefs.abilityBarMode === 'collapsed') {
+    stEl.hidden = true;
+    $('deckCount').textContent = String(r.cards.length);
+    return;
+  }
+  const always = prefs.abilityBarMode === 'always';
+  const chips = [];
+  if (r.linuoSingDrops > 0) {
+    chips.push({ text: '🎵 演唱 ' + r.linuoSingDrops + '投 · 回能' + r.linuoSingWaves + (r.linuoRescueReady ? ' · 救场+2s' : ''), cls: 'singing' });
+  }
+  if (r.freeSwap) chips.push({ text: '🖌 免费换位' });
+  if (r.freeFlip) chips.push({ text: '🌪 免费反转' });
+  if (r.pool.includes(7) && (r.swords > 0 || always)) chips.push({ text: '⚡ 青霆剑 ' + (r.swords || 0) + '/3' });
+  if (m.pet3 && (r.laevCount > 0 || always)) chips.push({ text: '🔥 黄昏 ' + (r.laevCount || 0) + '/6' });
+  if (r.pool.includes(10) && (r.bieliChill > 0 || always)) chips.push({ text: '❄️ 寒意 ' + (r.bieliChill || 0) + '/3' });
+  if (r.pool.includes(11) && !(r.linuoSingDrops > 0) && (r.linuoNotes > 0 || always)) chips.push({ text: '🎵 音符 ' + (r.linuoNotes || 0) + '/2' });
+  if (m.evo6 && ((r.jueSwitchCount || 0) > 0 || always)) chips.push({ text: '☯ 破晦 ' + (r.jueSwitchCount || 0) + '/3' });
+  if (m.evo4 && (r.evo4Cooldown || 0) > 0) chips.push({ text: '🌊 救场冷却 ' + r.evo4Cooldown + '投' });
+  const shown = statusExpanded ? chips : chips.slice(0, 3);
+  stEl.hidden = !chips.length;
+  stEl.replaceChildren();
+  for (const ch of shown) {
+    const sp = document.createElement('span');
+    sp.textContent = ch.text;
+    if (ch.cls) sp.className = ch.cls;
+    stEl.append(sp);
+  }
+  if (chips.length > 3) {
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'statusMore';
+    more.textContent = statusExpanded ? '收起' : '+' + (chips.length - 3);
+    more.onclick = () => {
+      statusExpanded = !statusExpanded;
+      syncRogueBar();
+    };
+    stEl.append(more);
+  }
   $('deckCount').textContent = String(r.cards.length);
 }
 function cardArtNode(card) {
@@ -735,6 +931,196 @@ function renderDraftSetting() {
   $('draftStyleHint').textContent = showAllCards
     ? '同时显示所有候选牌的效果和代价。空间不足时，本轮自动改为点开查看。'
     : '点一张牌查看效果和代价，再点可收起。两种方式都需要单独确认。';
+  for (const btn of document.querySelectorAll('[data-pref]')) {
+    const k = btn.dataset.pref;
+    btn.setAttribute('aria-pressed', String(String(prefs[k]) === btn.dataset.val));
+  }
+  const volPct = Math.round(prefs.voiceVolume * 100);
+  $('voiceVol').value = String(volPct);
+  $('voiceVolText').textContent = volPct + '%';
+}
+for (const btn of document.querySelectorAll('[data-pref]')) {
+  btn.onclick = () => {
+    const k = btn.dataset.pref;
+    const raw = btn.dataset.val;
+    prefs[k] = raw === 'true' ? true : raw === 'false' ? false : raw;
+    savePrefs();
+    if (k === 'voiceEnabled' && !prefs.voiceEnabled) voices.stop();
+    if (k === 'abilityBarMode' || k === 'verticalHint') {
+      syncRogueBar();
+      draw();
+    }
+    if (k === 'particleQuality') resize();
+    renderDraftSetting();
+    awaken();
+    sound('tap');
+  };
+}
+$('voiceVol').oninput = () => {
+  const pct = Number($('voiceVol').value) || 0;
+  prefs.voiceVolume = Math.max(0, Math.min(1, pct / 100));
+  $('voiceVolText').textContent = pct + '%';
+  savePrefs();
+};
+const CODEX_CARD_FILTERS = [
+  ['all', '全部'],
+  ['core', '核心'],
+  ['pet', '角色'],
+  ['mech', '机制'],
+  ['contract', '契约'],
+  ['evo', '进化'],
+  ['unseen', '未发现'],
+];
+function renderCodex() {
+  document.querySelectorAll('#codexTabs button').forEach((btn) => {
+    btn.setAttribute('aria-selected', String(btn.dataset.codexTab === codexTab));
+  });
+  const sum = OrbiCodex.summary(codexState);
+  $('codexSummary').innerHTML =
+    '<span>伙伴 <b>' + sum.petsUnlocked + '/' + sum.petsTotal + '</b></span>' +
+    '<span>卡牌 <b>' + sum.cardsFound + '/' + sum.cardsTotal + '</b></span>' +
+    '<span>流派通关 <b>' + sum.archetypesWon + '/' + sum.archetypesTotal + '</b></span>';
+
+  const filterEl = $('codexCardFilters');
+  filterEl.hidden = codexTab !== 'cards';
+  if (codexTab === 'cards') {
+    filterEl.replaceChildren();
+    for (const [key, label] of CODEX_CARD_FILTERS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.setAttribute('aria-pressed', String(codexCardFilter === key));
+      b.onclick = () => {
+        codexCardFilter = key;
+        renderCodex();
+        awaken();
+        sound('tap');
+      };
+      filterEl.append(b);
+    }
+  }
+
+  const body = $('codexBody');
+  body.replaceChildren();
+  if (codexTab === 'pets') {
+    const grid = document.createElement('div');
+    grid.className = 'codexPetGrid';
+    for (const pet of OrbiPets.catalog) {
+      const st = codexState.pets[String(pet.id)] || { seen: false, cleared: 0, ults: 0, bestRunScore: 0, wins: 0 };
+      const ab = OrbiRogue.PET_ABILITIES[pet.id];
+      const vEntry = OrbiVoices.CATALOG[String(pet.id)];
+      const card = document.createElement('div');
+      card.className = 'codexPetCard' + (st.seen ? '' : ' locked');
+
+      const top = document.createElement('div');
+      top.className = 'codexPetTop';
+      const img = document.createElement('img');
+      img.className = 'codexPetImg';
+      img.src = pet.src;
+      img.alt = st.seen ? pet.name : '未相遇伙伴';
+      const meta = document.createElement('div');
+      meta.className = 'codexPetMeta';
+      const nameEl = document.createElement('b');
+      nameEl.textContent = st.seen ? pet.name : '？？？';
+      const subEl = document.createElement('small');
+      subEl.textContent = st.seen
+        ? (vEntry ? 'CV · ' + vEntry.cv : pet.kind === 'wild' ? '百搭' : '伙伴')
+        : '在零号委托中相遇后解锁';
+      meta.append(nameEl, subEl);
+      top.append(img, meta);
+      card.append(top);
+
+      if (ab) {
+        const desc = document.createElement('div');
+        desc.className = 'codexPetDesc';
+        desc.textContent = st.seen
+          ? '天生「' + ab.baseName + '」：' + ab.baseDesc + ' · 专属「' + ab.upgradeName + '」'
+          : '基础与专属能力将在相遇后记录。';
+        card.append(desc);
+      }
+
+      const stats = document.createElement('div');
+      stats.className = 'codexPetStats';
+      for (const line of ['消除 ' + st.cleared, '触发 ' + st.ults, '最高 ' + st.bestRunScore, '通关 ' + st.wins]) {
+        const sp = document.createElement('span');
+        sp.textContent = line;
+        stats.append(sp);
+      }
+      card.append(stats);
+
+      const vBtns = document.createElement('div');
+      vBtns.className = 'codexVoiceBtns';
+      for (const [cat, label] of [['enter', '入场'], ['skill', '技能'], ['ult', '大招'], ['special', '特殊']]) {
+        const vb = document.createElement('button');
+        vb.type = 'button';
+        vb.textContent = label;
+        const hasClips = !!(vEntry?.clips?.[cat]?.length);
+        vb.disabled = !hasClips || !st.seen;
+        vb.onclick = () => {
+          awaken();
+          const res = voices.preview(pet.id, cat);
+          if (res?.clip) {
+            const vl = $('codexVoiceLine');
+            vl.hidden = false;
+            vl.textContent = '🔊 ' + pet.name + ' · ' + (res.clip.label || label) + '：「' + res.clip.transcript + '」';
+          }
+        };
+        vBtns.append(vb);
+      }
+      card.append(vBtns);
+      grid.append(card);
+    }
+    body.append(grid);
+  } else if (codexTab === 'cards') {
+    const grid = document.createElement('div');
+    grid.className = 'codexCardGrid';
+    for (const c of OrbiRogue.STATIC_CARDS) {
+      const st = codexState.cards[c.id] || { seen: false, picked: 0, wins: 0 };
+      const isEvo = !!c.isEvolution;
+      const isContract = c.cat === 'contract' || !!c.isContract;
+      if (codexCardFilter === 'unseen' && st.seen) continue;
+      if (codexCardFilter === 'evo' && !isEvo) continue;
+      if (codexCardFilter === 'contract' && !isContract) continue;
+      if (codexCardFilter === 'pet' && c.cat !== 'pet') continue;
+      if (codexCardFilter === 'core' && !['core', 'squad', 'wild'].includes(c.cat)) continue;
+      if (codexCardFilter === 'mech' && !['ice', 'skill', 'attach', 'mech', 'combo'].includes(c.cat)) continue;
+
+      const el = document.createElement('div');
+      el.className = 'codexMiniCard' + (st.seen ? '' : ' locked') + (isEvo ? ' is-evo' : '');
+      const title = document.createElement('b');
+      title.textContent = (c.icon || '🃏') + ' ' + (st.seen || isEvo ? c.name : '未发现卡牌');
+      const p = document.createElement('p');
+      p.textContent = st.seen || isEvo ? c.benefit : '在零号委托选牌中遇见后解锁。';
+      const foot = document.createElement('small');
+      if (isEvo && c.requires?.length) {
+        const reqNames = c.requires.map((rid) => OrbiRogue.getCard(rid)?.name || rid).join('＋');
+        foot.textContent = '合成：' + reqNames + (st.seen ? ' · 选取 ' + st.picked + ' · 通关 ' + st.wins : '');
+      } else {
+        foot.textContent = '选取 ' + st.picked + ' 次 · 通关 ' + st.wins + ' 次';
+      }
+      el.append(title, p, foot);
+      grid.append(el);
+    }
+    body.append(grid);
+  } else {
+    const grid = document.createElement('div');
+    grid.className = 'codexArchGrid';
+    for (const [id, arch] of Object.entries(OrbiRogue.ARCHETYPES)) {
+      const st = codexState.archetypes[id] || { wins: 0, bestScore: 0 };
+      const el = document.createElement('div');
+      el.className = 'codexArchCard' + (st.wins > 0 ? ' won' : '');
+      const ic = document.createElement('div');
+      ic.className = 'archIcon';
+      ic.textContent = arch.icon;
+      const nm = document.createElement('b');
+      nm.textContent = arch.title;
+      const info = document.createElement('span');
+      info.textContent = st.wins > 0 ? '通关 ' + st.wins + ' 次 · 最高 ' + st.bestScore : '尚未通关';
+      el.append(ic, nm, info);
+      grid.append(el);
+    }
+    body.append(grid);
+  }
 }
 for (const button of document.querySelectorAll('[data-draft-style]')) {
   button.onclick = () => {
@@ -746,9 +1132,13 @@ for (const button of document.querySelectorAll('[data-draft-style]')) {
 function fillCardDetail(container, id) {
   const card = OrbiRogue.getCard(id);
   const changes = OrbiRogue.previewChanges(g.rogue, id);
+  const syn = OrbiRogue.cardSynergies(g.rogue, id);
   for (const [kind, line] of [
+    ['draftCompare', syn.compareLine],
+    ['draftCompare', syn.recipeLine],
     ['draftBenefit', card.benefit],
     ['draftCost', card.cost && '代价 · ' + card.cost],
+    ['draftSynergy', syn.synergyNotes.join(' · ')],
     ['draftChange', changes.join(' · ')],
   ]) {
     if (!line) continue;
@@ -833,7 +1223,10 @@ function renderDraft(meta = null) {
     const btn = document.createElement('button');
     btn.dataset.card = id;
     btn.className =
-      'draftCard rarity-' + card.rarity + (card.contract ? ' is-contract' : '');
+      'draftCard rarity-' +
+      card.rarity +
+      (card.contract ? ' is-contract' : '') +
+      (card.isEvolution ? ' is-evolution' : '');
     const head = document.createElement('div');
     head.className = 'draftCardHead';
     const titleBox = document.createElement('div');
@@ -846,16 +1239,28 @@ function renderDraft(meta = null) {
     rTag.className = 'draftTag r-' + card.rarity;
     rTag.textContent = rarityLabel[card.rarity] || '普通';
     tags.append(rTag);
-    if (card.contract) {
+    if (card.isEvolution) {
+      const eTag = document.createElement('span');
+      eTag.className = 'draftTag r-evolution';
+      eTag.textContent = '✨ 传奇进化';
+      tags.append(eTag);
+    } else if (card.contract) {
       const cTag = document.createElement('span');
       cTag.className = 'draftTag r-contract';
       cTag.textContent = '⚡ 契约';
       tags.append(cTag);
     }
+    const archObj = OrbiRogue.ARCHETYPES[card.arch];
+    if (archObj) {
+      const aTag = document.createElement('span');
+      aTag.className = 'draftTag r-arch';
+      aTag.textContent = archObj.icon + archObj.name;
+      tags.append(aTag);
+    }
     if (card.cat === 'pet') {
       const pTag = document.createElement('span');
       pTag.className = 'draftTag';
-      pTag.textContent = '专属应援';
+      pTag.textContent = '专属强化';
       tags.append(pTag);
     }
     titleBox.append(name, tags);
@@ -916,15 +1321,45 @@ function renderDeck() {
   const counters = $('deckCounters');
   counters.replaceChildren();
   $('deckStats').open = false;
+  const analysis = OrbiRogue.analyzeBuild(r);
+  const archEl = $('deckArchetype');
+  archEl.replaceChildren();
+  archEl.hidden = false;
+  const pBadge = document.createElement('span');
+  pBadge.textContent = analysis.primary.icon + ' 主流派 · ' + analysis.primary.name + '（' + analysis.primary.title + '）';
+  archEl.append(pBadge);
+  const evoEl = $('deckEvolutions');
+  evoEl.replaceChildren();
+  const evoLines = [];
+  for (const evo of analysis.readyEvolutions) {
+    evoLines.push({ cls: 'ready', text: '✨ 可进化：' + evo.name + '（已集齐前置，即将出现）' });
+  }
+  for (const ne of analysis.nearEvolutions.slice(0, 3)) {
+    const missName = ne.missing.map((mid) => OrbiRogue.getCard(mid)?.name || mid).join('＋');
+    evoLines.push({ cls: '', text: '◇ 距「' + ne.evo.name + '」还差：' + missName });
+  }
+  evoEl.hidden = !evoLines.length;
+  for (const ln of evoLines) {
+    const div = document.createElement('div');
+    if (ln.cls) div.className = ln.cls;
+    div.textContent = ln.text;
+    evoEl.append(div);
+  }
   const cList = [];
+  if (r.linuoSingDrops > 0) cList.push('🎵 演唱剩 ' + r.linuoSingDrops + ' 投（回能' + r.linuoSingWaves + (r.linuoRescueReady ? ' · 救场+2s' : '') + '）');
+  if (r.freeSwap) cList.push('🖌 下次换位免费');
+  if (r.freeFlip) cList.push('🌪 下次反转免费');
   if (m.freeChain && !r.freeSkill) cList.push('连携 ' + r.comboChainCount + '/3');
   if (m.spotlightPet) cList.push('焦点 · ' + petNames[m.spotlightPet]);
   if (r.shield > 0) cList.push('🛡️ 应急护盾就绪');
   if (r.freeSkill) cList.push('🔗 下次技能免费');
   if (r.nextSkillDiscount > 0) cList.push('🖌 下次技能 -1⚡');
-  if (m.pet3) cList.push('🔥 熔火 ' + r.molten + '/4');
-  if (m.pet7) cList.push('⚡ 青霆剑 ' + r.swords + '/9');
-  if (m.pet2) cList.push('🐺 洛茜计数 ' + r.rossiCount + '/3');
+  if (m.pet3) cList.push('🔥 黄昏 ' + (r.laevCount || 0) + '/6');
+  if (r.pool.includes(7)) cList.push('⚡ 青霆剑 ' + (r.swords || 0) + '/3');
+  if (r.pool.includes(10)) cList.push('❄️ 寒意 ' + (r.bieliChill || 0) + '/3');
+  if (r.pool.includes(11) && !(r.linuoSingDrops > 0)) cList.push('🎵 音符 ' + (r.linuoNotes || 0) + '/2');
+  if (m.allVertical) cList.push('⚔️ 全局纵消已开启');
+  else if (m.verticalPets.length) cList.push('🗡 纵消 · ' + m.verticalPets.map((p) => petNames[p]).join('/'));
   if (m.thermalRec) cList.push('♨️ 热能上限 +' + r.thermalCapGain + '/4');
   if (m.skillTempo) cList.push('🎵 节拍上限 +' + r.tempoCapGain + '/3');
   if (r.tornadoTriggered > 0) cList.push('🌀 水龙卷已卷走 ' + r.tornadoTriggered + ' 只');
@@ -972,7 +1407,9 @@ function renderDeck() {
 }
 function renderVictory() {
   $('victoryScore').textContent = digits(g.points);
+  const analysis = g.rogue ? OrbiRogue.analyzeBuild(g.rogue) : null;
   const parts = [
+    ...(analysis ? [analysis.primary.icon + ' ' + analysis.primary.title + '（' + analysis.primary.name + '）'] : []),
     '构筑卡牌 ' + (g.rogue?.cards.length || 0) + ' 张',
     '最高 ' + g.highest + ' 连击',
     '投放 ' + g.drops + ' 次',
@@ -1050,25 +1487,37 @@ function sync() {
   $('meter').classList.toggle('mega', cap > 10);
   [...$('meter').children].forEach((p, i) => (p.hidden = i >= cap));
   [...$('meter').children].forEach((p, i) => p.classList.toggle('on', i < g.energy));
+  const jammed = g.signalJammed;
   if ($('next').src !== pets[g.next].src) $('next').src = pets[g.next].src;
-  $('nextWrap').classList.toggle('frozen', !!g.nextFrozen);
-  $('next').alt = (g.nextFrozen ? '下一只（冰封）：' : '下一只：') + petNames[g.next];
+  $('nextWrap').classList.toggle('frozen', !jammed && !!g.nextFrozen);
+  $('nextWrap').classList.toggle('jammed', jammed);
+  $('nextJam').hidden = !jammed;
+  $('next').alt = jammed ? '信号干扰中' : (g.nextFrozen ? '下一只（冰封）：' : '下一只：') + petNames[g.next];
+  const overload = !!g.settings.rogue?.energyOverload;
   for (let i = 0; i < 3; i++) {
     const b = skills[i],
       active = g.phase === 'pick' && i === 0,
       dis = !!(disabledSkills && disabledSkills[i]),
-      isFree = !dis && !!(g.rogue && g.rogue.freeSkill);
-    b.querySelector('.cost').textContent = dis ? '禁' : String(costs[i]);
+      isFree = !dis && !!(
+        (g.rogue && g.rogue.freeSkill) ||
+        (i === 0 && g.rogue && g.rogue.freeSwap) ||
+        (i === 1 && g.rogue && g.rogue.freeFlip)
+      );
+    b.querySelector('.cost').textContent = dis ? '禁' : isFree ? '免费' : String(costs[i]);
     const avail = !dis && g.energy >= costs[i] && (g.phase === 'aim' || active);
     b.classList.toggle('available', avail);
     b.classList.toggle('active', active);
     b.classList.toggle('free', isFree && avail);
+    b.classList.toggle('overload', overload && !isFree && !dis);
     b.classList.toggle('disabled-skill', dis);
     b.setAttribute('aria-pressed', String(active));
     if (i === 0) b.querySelector('span').textContent = active ? '取消' : '换位';
-    if (i === 2)
-      b.querySelector('span').textContent =
-        g.settings.rogue?.clearRowsCount === 2 ? '清底两行' : '清底行';
+    if (i === 2) {
+      const two = g.settings.rogue?.clearRowsCount === 2;
+      b.querySelector('span').textContent = g.baseGravityUp
+        ? two ? '清顶两行' : '清顶行'
+        : two ? '清底两行' : '清底行';
+    }
   }
   hint();
 }
@@ -1076,22 +1525,29 @@ function rescueTime(ms) {
   return (Math.ceil(ms / 100) / 10).toFixed(1);
 }
 function hint() {
-  const full = g.phase === 'aim' && !!g.board[g.col];
+  const blockedCell = g.baseGravityUp ? g.board[(ROWS - 1) * g.cols + g.col] : g.board[g.col];
+  const full = g.phase === 'aim' && !!blockedCell;
   const allowFrozenSwap = !!g.settings.rogue?.swapFrozenAllowed;
+  const rockCursor = g.phase === 'pick' && g.board[g.cursor] === OrbiBoard.ROCK;
   const frozenCursor = g.phase === 'pick' && !!g.frozen[g.cursor] && !allowFrozenSwap;
   const preview = g.phase === 'aim' && !full ? g.previewDrop(g.col) : null;
   const willOverLine = !!(preview && preview.overLine && !preview.matches.length);
   const willMatch = !!(preview && preview.matches.length);
+  const willVert = !!(preview && preview.verticalLines?.length);
   const overSec = g.overflowing ? rescueTime(g.overflowRemaining) : '';
   const urgentTime = g.settings.timed && g.timeLeftMs <= 10000;
   let msg = g.up
-    ? '重力反转 · 正在上浮'
+    ? g.baseGravityUp
+      ? '重力反转 · 临时向下结算'
+      : '重力反转 · 正在上浮'
     : g.phase === 'pick'
-      ? frozenCursor
-        ? '冰封山团团无法换位 · 请选其他格子'
-        : g.picked < 0
-          ? '换位 · 点选或拖动两只山团团交换'
-          : '换位 · 选择第二只（再点已选格可取消）'
+      ? rockCursor
+        ? '岩石障碍无法换位 · 请选其他格子'
+        : frozenCursor
+          ? '冰封山团团无法换位 · 请选其他格子'
+          : g.picked < 0
+            ? '换位 · 点选或拖动两只山团团交换'
+            : '换位 · 选择第二只（再点已选格可取消）'
       : g.overflowing
         ? g.overflowFrozen
           ? '红线计时已冻结 · 等待消除结算'
@@ -1103,20 +1559,24 @@ function hint() {
           : willOverLine
             ? '落入此列将开启 ' + g.overflowLimit / 1000 + ' 秒红线倒计时'
             : willMatch
-              ? '✨ 落入此列可立即触发横向消除！'
-              : urgentTime
-                ? '⏱ 最后 10 秒冲刺！打出 2+ Combo 可奖励加时！'
-                : g.current === 9
-                  ? '金色管理员 · 万能百搭，可与任意同排相邻凑三连！'
-                  : g.currentFrozen
-                    ? '❄ 冰封山团团 · 无法换位，参与三连先碎冰留原地，相邻消除也可破冰'
-                    : touch()
-                      ? g.settings.hold
-                        ? '拖动选列，松手投放 · 上滑出格或拖出边缘取消'
-                        : '轻点投放 · 拖出棋盘取消'
-                      : g.settings.hold
-                        ? '← → 选列　空格/回车投放　C/Shift 暂存　1/2/3 技能　P 暂停'
-                        : '← → 选列　空格/回车投放　1 / 2 / 3 技能　P 暂停';
+              ? willVert
+                ? '⚔️ 落入此列可触发纵向消除！'
+                : '✨ 落入此列可立即触发横向消除！'
+              : g.baseGravityUp
+                ? '⬆️ 重力异常！团团由底部向上投放，底部为红线危险区'
+                : urgentTime
+                  ? '⏱ 最后 10 秒冲刺！打出 2+ Combo 可奖励加时！'
+                  : g.current === 9
+                    ? '金色管理员 · 万能百搭，可与任意同排相邻凑三连！'
+                    : g.currentFrozen
+                      ? '❄ 冰封山团团 · 无法换位，参与三连先碎冰留原地，相邻消除也可破冰'
+                      : touch()
+                        ? g.settings.hold
+                          ? '拖动选列，松手投放 · 拖入预览区或边缘取消'
+                          : '轻点投放 · 拖出棋盘取消'
+                        : g.settings.hold
+                          ? '← → 选列　空格/回车投放　C/Shift 暂存　1/2/3 技能　P 暂停'
+                          : '← → 选列　空格/回车投放　1 / 2 / 3 技能　P 暂停';
   if (g.phase === 'aim' && !g.drops && !g.overflowing && !willMatch && !willOverLine && !full) {
     msg = touch() ? '点列投放 · 横排 3 只起消，竖排不消' : '横排 3 只起消，竖排不消　← → 选列，空格投放';
   }
@@ -1131,6 +1591,7 @@ function hint() {
 function event(name, val) {
   if (!g) return;
   if (['menu', 'start', 'resume'].includes(name)) {
+    voices.stop();
     initial = modeBest(g.mode);
     recordNotified = false;
     resetDrag();
@@ -1139,16 +1600,45 @@ function event(name, val) {
     particles = [];
     spring = [];
     fly = [];
+    vfx = [];
+    statusExpanded = false;
+    lastTipDropKey = '';
+    $('evoOverlay').hidden = true;
+    clearTimeout(evoOverlayTimer);
+    $('stageBanner').hidden = true;
+    clearTimeout(stageBannerTimer);
     $('cardBonus').hidden = true;
     comboTimer = 0;
     $('combo').classList.remove('pop');
     $('toast').hidden = true;
     $('blitzDelta').hidden = true;
     if (name !== 'menu') sound('start');
+    if (g.mode === 'rogue' && g.rogue) {
+      OrbiCodex.recordSquad(codexState, g.rogue.pool, !!g.settings.wild);
+      saveCodex();
+      if (name === 'start' && g.rogue.pool.length) {
+        const greetPet = g.rogue.pool[Math.floor(Math.random() * g.rogue.pool.length)];
+        voices.play(greetPet, 'enter');
+      }
+    }
   } else if (name === 'state' && g.overflowFrozen && g.overflowActive) {
     $('toast').hidden = true;
   } else if (name === 'state' && g.phase === 'aim') {
+    if (g.mode === 'rogue' && g.currentAttachment && prefs.attachTipMode !== 'off') {
+      const tipKey = g.drops + ':' + g.currentAttachment;
+      if (tipKey !== lastTipDropKey) {
+        lastTipDropKey = tipKey;
+        const shouldShow =
+          prefs.attachTipMode === 'always' ||
+          OrbiCodex.markAttachTip(codexState, g.currentAttachment);
+        if (shouldShow) {
+          if (prefs.attachTipMode === 'first') saveCodex();
+          toast(ATTACH_TIP_TEXT[g.currentAttachment] || '', 0, 2100);
+        }
+      }
+    }
     if (g.drops || g.holdsUsed) saveCheckpoint();
+    flushStorage();
     if (bufferedDropUntil > time) {
       bufferedDropUntil = 0;
       if (!g.overflowing && !g.board[g.col]) {
@@ -1227,6 +1717,9 @@ function event(name, val) {
       0,
       1350,
     );
+    if (typeof val === 'number' && val <= 1500 && g.mode === 'rogue' && g.rogue?.pool?.length) {
+      voices.play(g.rogue.pool[Math.floor(Math.random() * g.rogue.pool.length)], 'special');
+    }
     checkAchievements('safe', val);
   } else if (name === 'thaw') {
     sound('shatter');
@@ -1234,6 +1727,16 @@ function event(name, val) {
     for (const i of val) burst(i, 12, false, true);
     checkAchievements('thaw', val);
   } else if (name === 'wave') {
+    if (g.mode === 'rogue' && val?.countsByPet) {
+      OrbiCodex.recordWave(codexState, val.countsByPet, g.points);
+      saveCodex();
+    }
+    if (val?.hasIntersection && val.lines?.intersections?.length) {
+      vfx.push({ kind: 'cross_glint', targets: val.lines.intersections, t: time, life: vfxDuration(520) });
+    }
+    if (val?.clutchTop && g.mode === 'rogue' && g.rogue?.pool?.length) {
+      voices.play(g.rogue.pool[Math.floor(Math.random() * g.rogue.pool.length)], 'special');
+    }
     checkAchievements('wave', val);
   } else if (name === 'flash') {
     if (g.groups.length) sound('pop', g.direct ? 0 : g.combo);
@@ -1250,11 +1753,27 @@ function event(name, val) {
     if (!reduced.matches) for (const i of val) burst(i, 6, true, !g.direct && !!g.frozen[i]);
   } else if (name === 'draft') {
     bufferedDropUntil = 0;
+    if (g.rogue?.offer?.length) {
+      OrbiCodex.recordCardOffer(codexState, g.rogue.offer);
+      saveCodex(true);
+    }
     saveCheckpoint();
     sound('draft');
     showDialog('draft', val);
   } else if (name === 'cardPicked') {
     sound('cardPick');
+    if (g.mode === 'rogue') {
+      OrbiCodex.recordCardPick(codexState, val);
+      const cardObj = OrbiRogue.getCard(val);
+      if (val === 'wild_contract') {
+        OrbiCodex.recordSquad(codexState, [], true);
+        voices.play(9, 'enter');
+      } else if (typeof val === 'string' && val.startsWith('invite_') && cardObj?.pet) {
+        OrbiCodex.recordSquad(codexState, [cardObj.pet], false);
+        voices.play(cardObj.pet, 'enter');
+      }
+      saveCodex();
+    }
     checkAchievements('cardPicked', val);
     saveCheckpoint();
     if (g.phase === 'aim' && dialogType === 'draft') {
@@ -1271,6 +1790,13 @@ function event(name, val) {
     saveCheckpoint();
   } else if (name === 'victory') {
     bufferedDropUntil = 0;
+    if (g.mode === 'rogue' && g.rogue) {
+      OrbiCodex.recordRunEnd(codexState, g.rogue, g.points, true, OrbiRogue.analyzeBuild(g.rogue));
+      saveCodex(true);
+      if (g.rogue.pool.length) {
+        voices.play(g.rogue.pool[Math.floor(Math.random() * g.rogue.pool.length)], 'special', { force: true });
+      }
+    }
     updateBest(true);
     saveCheckpoint();
     sound('victory');
@@ -1283,6 +1809,9 @@ function event(name, val) {
     sound('shield');
     triggerShake(10, 320);
     toast('🛡️ 应急护盾发动！清空底行绝境保命！', 0, 2200);
+    if (g.mode === 'rogue' && g.rogue?.pool?.length) {
+      voices.play(g.rogue.pool[Math.floor(Math.random() * g.rogue.pool.length)], 'special');
+    }
     checkAchievements('shieldSave', null);
   } else if (name === 'tornado') {
     sound('tornado');
@@ -1300,7 +1829,146 @@ function event(name, val) {
     $('cardBonus').textContent = [extra, gain].filter(Boolean).join('  ·  ');
     $('cardBonus').hidden = false;
     bonusUntil = time + 1550;
+  } else if (name === 'stageUp' && val?.def) {
+    sound('stageUp');
+    if (val.addedPets?.length) {
+      OrbiCodex.recordSquad(codexState, val.addedPets, false);
+      saveCodex();
+      voices.play(val.addedPets[0], 'enter');
+    }
+    const el = $('stageBanner');
+    const added = (val.addedPets || []).map((id) => petNames[id]).join('、');
+    el.innerHTML =
+      '<b>' +
+      val.def.roman +
+      '　' +
+      val.def.name +
+      '</b><span>' +
+      (added ? '新伙伴 ' + added + ' 加入 · ' : '') +
+      val.def.desc +
+      '</span>';
+    el.hidden = false;
+    el.style.animation = 'none';
+    void el.offsetWidth;
+    el.style.animation = '';
+    clearTimeout(stageBannerTimer);
+    stageBannerTimer = setTimeout(() => (el.hidden = true), 2650);
+  } else if (name === 'eventTelegraph' && val) {
+    sound('eventWarn');
+    const meta = OrbiRogue.ENV_EVENTS[val.type];
+    const colTxt = val.targetCol !== undefined ? '（第 ' + (val.targetCol + 1) + ' 列）' : '';
+    toast((meta?.icon || '⚠') + ' 环境预警：' + (meta?.name || val.type) + colTxt + ' · ' + val.dropsLeft + ' 投后', 0, 1750);
+  } else if (name === 'eventTrigger' && val) {
+    const meta = OrbiRogue.ENV_EVENTS[val.type];
+    if (val.type === 'gravity_anomaly') {
+      sound('flip');
+      triggerShake(7, 260);
+    } else if (val.type === 'falling_rock') {
+      sound('rockCrack');
+      triggerShake(6, 200);
+    } else {
+      sound('eventWarn');
+    }
+    toast((meta?.icon || '⚠') + ' ' + (meta?.name || val.type) + ' 触发！' + (meta?.desc || ''), 0, 1850);
+  } else if (name === 'eventEnd' && val) {
+    if (val.type === 'gravity_anomaly') {
+      sound('flip');
+      toast('⬇️ 重力异常结束，恢复向下重力', 0, 1450);
+    }
+  } else if (name === 'rockSpawn' && val) {
+    sound('rockCrack');
+    burst(val.target, 8, true);
+  } else if (name === 'rockDamage' && val) {
+    if (val.broken?.length) {
+      sound('rockBreak');
+      triggerShake(5.5, 180);
+      for (const i of val.broken) burst(i, 12, false);
+    } else if (val.cracked?.length) {
+      sound('rockCrack');
+      for (const i of val.cracked) burst(i, 5, true);
+    }
+  } else if (name === 'evolution' && val?.card) {
+    sound('evolution');
+    triggerShake(8, 300);
+    showEvoOverlay(val.card);
+    const vPet = val.card.pet || (g.rogue?.pool?.length ? g.rogue.pool[0] : 0);
+    if (vPet) voices.play(vPet, 'special', { force: true });
+    toast('✨ 传奇进化达成 · ' + val.card.name + '！', val.card.pet || 0, 2600);
+  } else if (name === 'blastProc') {
+    checkAchievements('blastProc', val);
+  } else if (name === 'attachment' && val) {
+    if (val.kind === 'blast') {
+      sound('blast');
+      triggerShake(7, 220);
+      vfx.push({ kind: 'cross_blast', center: val.target, targets: val.hits || [val.target], t: time, life: vfxDuration(540) });
+    } else if (val.kind === 'lightning') {
+      sound('arcChain');
+      vfx.push({ kind: 'pet13_chain', origin: val.target, targets: val.hits || [], t: time, life: vfxDuration(480) });
+    } else if (val.kind === 'frost') {
+      sound('frostSlash');
+    } else if (val.kind === 'prism' || val.kind === 'gravity') {
+      sound('bonus');
+    }
+  } else if (name === 'roleEffect' && val) {
+    const baseLife = val.kind === 'pet7_col' ? 850 : val.kind === 'pet3_dusk' ? 760 : val.kind === 'evo12_cross_slash' ? 620 : 520;
+    vfx.push({ ...val, t: time, life: vfxDuration(baseLife) });
+    // Codex & achievement tracking
+    let resolvedPet = Number.isInteger(val.pet) ? val.pet : 0;
+    if (!resolvedPet && typeof val.kind === 'string') {
+      const mEvo = /^evo(\d+)/.exec(val.kind);
+      if (mEvo) resolvedPet = Number(mEvo[1]);
+    }
+    if (resolvedPet >= 1 && resolvedPet <= 13) {
+      OrbiCodex.recordRoleProc(codexState, resolvedPet);
+      saveCodex();
+    }
+    checkAchievements('roleEffect', val);
+    // Signature SFX (independent of voice toggle)
+    if (val.kind === 'pet7_col') {
+      sound('thunderCol');
+      triggerShake(11, 360);
+    } else if (val.kind === 'pet7_3') {
+      sound('lightning');
+    } else if (val.kind === 'pet13_chain' || val.kind === 'pet13_spark' || val.kind === 'pet13_loop') {
+      sound('arcChain');
+    } else if (val.kind === 'pet3_dusk') {
+      sound('duskMelt');
+      triggerShake(9, 310);
+    } else if (val.kind === 'pet12_qi' || val.kind === 'evo12_cross_slash') {
+      sound('swordCross');
+    } else if (val.kind === 'pet10_slash' || val.kind === 'evo10_phantom') {
+      sound('frostSlash');
+    } else if (val.kind === 'pet2_claw' || val.kind === 'evo2_double_claw') {
+      sound('clawSlash');
+    } else if (val.kind === 'pet4_tornado') {
+      sound('tornado');
+    } else if (val.kind === 'pet5_shot') {
+      sound('shatter');
+    } else if (val.kind === 'pet11_sing') {
+      sound('sing');
+    } else if (val.kind === 'pet1_ink') {
+      sound('inkFlow');
+    } else if (val.kind === 'pet8_flip' || val.kind === 'evo8_arrows') {
+      sound('windArrows');
+    } else if (val.kind === 'evo6_pohui' || val.kind === 'pet6_clear') {
+      sound('pohuiBurst');
+    } else if (val.kind === 'evo9_cross') {
+      sound('wildResonance');
+    } else if (val.kind === 'sec_ignite' || val.kind === 'cross_blast' || val.kind === 'evo3_ember_blast') {
+      sound('blast');
+      triggerShake(6.5, 210);
+    }
+    // Voice dispatch with priority (ult > skill; cooldown handled inside voices player)
+    if (resolvedPet >= 1 && resolvedPet <= 13) {
+      const isUlt = ['pet7_col', 'pet3_dusk', 'pet10_slash', 'pet11_sing', 'pet13_loop'].includes(val.kind) || String(val.kind).startsWith('evo');
+      voices.play(resolvedPet, isUlt ? 'ult' : 'skill');
+    }
   } else if (name === 'rogueProc' && val) {
+    checkAchievements('rogueProc', val);
+    if (val.id === 'evo_11') voices.play(11, 'ult');
+    else if (val.id === 'evo_5') voices.play(5, 'ult');
+    else if (val.id === 'evo_1') voices.play(1, 'ult');
+    else if (val.id === 'pet_9') voices.play(9, 'skill');
     fly.push({
       x: g.cols / 2,
       y: 3.4 + (fly.filter((p) => p.isProc).length % 4) * 0.5,
@@ -1316,7 +1984,7 @@ function event(name, val) {
       const actualTotal = g.groupScores && g.groupScores[idx] ? g.groupScores[idx] : group.length + g.lastWaveBonus;
       fly.push({
         x,
-        y: Math.floor(group[0] / g.cols) + 1.5,
+        y: Math.floor(group[0] / g.cols) + (g.baseGravityUp ? 0.5 : 1.5),
         t: time,
         pts: group.length,
         totalPts: actualTotal,
@@ -1331,6 +1999,17 @@ function event(name, val) {
     for (const m of val) spring[m.to] = { t: time, up: g.up };
   } else if (name === 'over') {
     bufferedDropUntil = 0;
+    voices.stop();
+    if (g.mode === 'rogue' && g.rogue) {
+      OrbiCodex.recordRunEnd(
+        codexState,
+        g.rogue,
+        g.points,
+        val === 'victory' || !!g.rogue.won,
+        OrbiRogue.analyzeBuild(g.rogue),
+      );
+      saveCodex(true);
+    }
     finish();
     checkAchievements('over', val);
     duckBgm(1300);
@@ -1340,7 +2019,7 @@ function event(name, val) {
   } else if (name === 'first') sound('tap');
   else if (name === 'unpick') sound('unpick');
   else if (['drop', 'flip', 'swap'].includes(name)) sound(name);
-  else if (['few', 'vacant', 'same', 'empty', 'short', 'frozen', 'full', 'disabled', 'noReroll'].includes(name)) {
+  else if (['few', 'vacant', 'same', 'empty', 'short', 'frozen', 'rockBlocked', 'full', 'disabled', 'noReroll'].includes(name)) {
     sound('bad');
     if (name === 'full') triggerShake(4, 140);
     toast(
@@ -1348,9 +2027,10 @@ function event(name, val) {
         few: '棋盘上至少需要两只可换位的山团团',
         vacant: '请选择有山团团的格子',
         same: '请选择另一只山团团',
-        empty: '底行还没有山团团',
+        empty: g.baseGravityUp ? '顶行还没有山团团' : '底行还没有山团团',
         short: '还差 ' + val + ' 点能量',
         frozen: '冰封山团团无法换位',
+        rockBlocked: '岩石障碍无法换位，可通过相邻消除/爆炸/技能摧毁',
         full: '该列已满 8 只！请移至其他列或使用技能自救',
         disabled: '极简大师生效中：主动技能已禁用',
         noReroll: '本局免费重抽次数已用完',
@@ -1368,13 +2048,21 @@ function showDialog(which, meta = null) {
   dialogType = which;
   copyEpoch++;
   clearTimeout(copyTimer);
-  modal.classList.toggle('wide', which === 'draft');
+  modal.classList.toggle('wide', which === 'draft' || which === 'codex');
   if (which === 'history') {
     if (!backTo) historyTab = activeMode();
     showRecords();
   }
   if (which === 'help') renderHelp();
-  if (which === 'ach') renderAchievements();
+  if (which === 'ach') {
+    flushStorage();
+    renderAchievements();
+  }
+  if (which === 'codex') {
+    flushStorage();
+    $('codexVoiceLine').hidden = true;
+    renderCodex();
+  }
   if (which === 'theme') {
     renderDraftSetting();
     $('themePicker').open = false;
@@ -1383,16 +2071,19 @@ function showDialog(which, meta = null) {
   if (which === 'draft') renderDraft(meta);
   if (which === 'deck') renderDeck();
   if (which === 'victory') renderVictory();
-  if (which === 'pause')
+  if (which === 'pause') {
+    voices.stop();
     $('quit').textContent =
       g.drops || g.holdsUsed || (g.rogue && g.rogue.cards.length)
         ? persistent
           ? '保存并返回主菜单'
           : '返回主菜单（临时存档）'
         : '返回主菜单';
+  }
   $('heading').textContent = {
     history: '本机战绩',
     ach: '成就图鉴',
+    codex: '零号委托 · 图鉴',
     theme: '游戏设置',
     draft: g.rogue?.offerIsContract ? '零号委托 · 契约' : '零号委托 · 选牌',
     deck: '零号委托 · 卡组',
@@ -1416,6 +2107,7 @@ function showDialog(which, meta = null) {
     'pause',
     'history',
     'ach',
+    'codex',
     'fresh',
     'theme',
     'draft',
@@ -1426,7 +2118,7 @@ function showDialog(which, meta = null) {
   if (which === 'over') {
     $('resultText').textContent =
       g.endReason === 'victory'
-        ? 'VICTORY · 突破 1000 分圆满通关！'
+        ? 'VICTORY · 突破 1500 分圆满通关！'
         : g.endReason === 'timeout'
           ? 'TIME UP · 120 秒极速冲分结束！'
           : 'OVERFLOW · 越过红线超时啦！';
@@ -1462,6 +2154,7 @@ function showDialog(which, meta = null) {
   const focusTarget = {
     history: 'historyDone',
     ach: 'achDone',
+    codex: 'codexDone',
     theme: 'themeDone',
     draft: 'draftSettings',
     deck: 'deckDone',
@@ -1569,12 +2262,27 @@ $('achBtn').onclick = () => {
   sound('tap');
   showDialog('ach');
 };
+$('codexBtn').onclick = $('deckCodexBtn').onclick = () => {
+  awaken();
+  sound('tap');
+  showDialog('codex');
+};
 $('historyDone').onclick =
   $('achDone').onclick =
+  $('codexDone').onclick =
   $('deckDone').onclick =
   $('cancelNew').onclick =
   $('themeDone').onclick =
     closeDialog;
+document.querySelectorAll('#codexTabs button').forEach(
+  (btn) =>
+    (btn.onclick = () => {
+      codexTab = btn.dataset.codexTab;
+      renderCodex();
+      awaken();
+      sound('tap');
+    }),
+);
 $('deckBtn').onclick = $('draftDeckBtn').onclick = () => {
   awaken();
   sound('tap');
@@ -1837,7 +2545,7 @@ function inside(el, e) {
 function pointerCell(e) {
   const r = board.getBoundingClientRect();
   const c = Math.max(0, Math.min(g.cols - 1, Math.floor(((e.clientX - r.left) * g.cols) / r.width)));
-  const rawRow = Math.floor(((e.clientY - r.top) * (ROWS + 1)) / r.height) - 1;
+  const rawRow = Math.floor(((e.clientY - r.top) * (ROWS + 1)) / r.height) - (g.baseGravityUp ? 0 : 1);
   const row = Math.max(0, Math.min(ROWS - 1, rawRow));
   const inBoard = e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom;
   return { c, row, inBoard, inGrid: inBoard && rawRow >= 0 && rawRow < ROWS, idx: g.cols * row + c };
@@ -1865,7 +2573,8 @@ function cancelDrop(e) {
   if (!dropGesture) return false;
   const gesture = dropGesture;
   const { inGrid, inBoard } = pointerCell(e);
-  if (!inBoard || (!inGrid && (gesture.inGrid || e.clientY < gesture.y - 10))) {
+  const away = g.baseGravityUp ? e.clientY > gesture.y + 10 : e.clientY < gesture.y - 10;
+  if (!inBoard || (!inGrid && (gesture.inGrid || away))) {
     gesture.cancelled = true;
     $('cancelCue').hidden = false;
   }
@@ -1885,7 +2594,7 @@ board.onpointerdown = (e) => {
   if (g.phase === 'pick') {
     const cell = pointerCell(e);
     const allowFrozen = !!g.settings.rogue?.swapFrozenAllowed;
-    if (cell.inGrid && g.board[cell.idx] && (allowFrozen || !g.frozen[cell.idx])) {
+    if (cell.inGrid && g.board[cell.idx] > 0 && (allowFrozen || !g.frozen[cell.idx])) {
       swapDrag = { startIdx: cell.idx, moved: false };
     } else {
       swapDrag = null;
@@ -1916,7 +2625,7 @@ board.onpointerup = (e) => {
       activeSwapDrag &&
       activeSwapDrag.moved &&
       cell.idx !== activeSwapDrag.startIdx &&
-      g.board[cell.idx] &&
+      g.board[cell.idx] > 0 &&
       (allowFrozen || !g.frozen[cell.idx])
     ) {
       g.picked = activeSwapDrag.startIdx;
@@ -1933,9 +2642,11 @@ board.onlostpointercapture = board.onpointercancel = (e) => {
 };
 document.addEventListener('visibilitychange', () => {
   suspendBgm(document.hidden);
+  if (document.hidden) flushStorage();
   if (document.hidden && !modal.open && g.phase !== 'menu') showDialog('pause');
   previous = 0;
 });
+window.addEventListener('pagehide', flushStorage);
 
 // Draw in cols*100 x (ROWS+1)*100 virtual pixels (y=0..100 incoming slot, y=100..200 red-line zone, y=200..900 safe zone).
 const VIRTUAL_H = (ROWS + 1) * 100;
@@ -1944,13 +2655,19 @@ const colors = ['#fff9dd', '#ffdb60', '#8dffe0', '#ff9ab9', '#bfa6ff'];
 const iceColors = ['#f0fdff', '#a8f2ff', '#5cd6ff', '#ffffff'];
 function burst(index, num, glow, icy = false) {
   if (reduced.matches) return;
+  const maxParticles = prefs.particleQuality === 'low' ? 45 : prefs.particleQuality === 'medium' ? 100 : 180;
+  const scale = prefs.particleQuality === 'low' ? 0.25 : prefs.particleQuality === 'medium' ? 0.55 : 1;
+  const count = num > 0 ? Math.max(1, Math.round(num * scale)) : 0;
+  if (particles.length >= maxParticles) return;
+  const spawnCount = Math.min(count, maxParticles - particles.length);
   const palette = icy ? iceColors : colors;
-  for (let i = 0; i < num; i++) {
+  const yBase = (Math.floor(index / g.cols) + (g.baseGravityUp ? 0.5 : 1.5)) * 100;
+  for (let i = 0; i < spawnCount; i++) {
     const angle = Math.random() * 2 * Math.PI,
       speed = 65 + Math.random() * 175;
     particles.push({
       x: ((index % g.cols) + 0.5) * 100,
-      y: (Math.floor(index / g.cols) + 1.5) * 100,
+      y: yBase,
       t: time,
       vx: Math.cos(angle) * speed,
       vy: Math.sin(angle) * speed - 125,
@@ -1963,7 +2680,8 @@ function burst(index, num, glow, icy = false) {
 }
 function resize() {
   if ($('game').hidden) return;
-  const dpr = devicePixelRatio || 1;
+  const maxDpr = prefs.particleQuality === 'low' ? 1.5 : 2;
+  const dpr = Math.min(maxDpr, devicePixelRatio || 1);
   const pw = Math.min(2200, Math.round(board.clientWidth * dpr));
   const ph = Math.min(2200, Math.round(board.clientHeight * dpr));
   if (pw > 0 && ph > 0 && (board.width !== pw || board.height !== ph)) {
@@ -2014,11 +2732,69 @@ function frostBadge(x, y, r) {
   }
   ctx.restore();
 }
-function tile(type, x, y, sx = 1, sy = 1, rot = 0, light = false, frozen = false, iceAlpha = 1) {
+const attachMeta = {
+  blast: { icon: '💣', bg: '#ff6e3a', edge: '#ffd69e' },
+  lightning: { icon: '⚡', bg: '#e8b020', edge: '#fff3a0' },
+  frost: { icon: '❄', bg: '#3cb4f0', edge: '#d4f8ff' },
+  prism: { icon: '◆', bg: '#ff68d6', edge: '#fff2a6' },
+  gravity: { icon: '◎', bg: '#45cfa6', edge: '#c8fff0' },
+};
+function drawRock(x, y, sx = 1, sy = 1, rot = 0, hp = 2) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.scale(sx, sy);
+  box(-46, -42, 92, 88, 16, '#150d26aa');
+  box(-45, -45, 90, 88, 15, hp <= 1 ? '#5e5062' : '#4a4658', '#221b2e', 3);
+  // Faceted rock highlights
+  ctx.fillStyle = hp <= 1 ? '#7d6e7f' : '#6f6a82';
+  ctx.beginPath();
+  ctx.moveTo(-36, -34);
+  ctx.lineTo(10, -38);
+  ctx.lineTo(36, -12);
+  ctx.lineTo(-16, -2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#363242';
+  ctx.beginPath();
+  ctx.moveTo(-38, 22);
+  ctx.lineTo(12, 8);
+  ctx.lineTo(38, 30);
+  ctx.lineTo(-22, 36);
+  ctx.closePath();
+  ctx.fill();
+  if (hp <= 1) {
+    // Cracked glowing fissures (HP 1)
+    ctx.strokeStyle = '#ffcf7a';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-18, -32);
+    ctx.lineTo(-4, -10);
+    ctx.lineTo(16, -18);
+    ctx.moveTo(-4, -10);
+    ctx.lineTo(-12, 14);
+    ctx.lineTo(12, 28);
+    ctx.stroke();
+  }
+  ctx.fillStyle = hp <= 1 ? '#ffe4a8' : '#d6d2e6';
+  ctx.font = 'bold 18px system-ui';
+  ctx.textAlign = 'center';
+  ctx.fillText(hp <= 1 ? '裂' : '岩', 0, 12);
+  ctx.restore();
+}
+function tile(type, x, y, sx = 1, sy = 1, rot = 0, light = false, frozen = false, iceAlpha = 1, meta = null) {
+  if (type === OrbiBoard.ROCK) {
+    drawRock(x, y, sx, sy, rot, meta?.rockHp ?? 2);
+    return;
+  }
   if (isVga() && OrbiVga.tile(ctx, type, x, y, Math.min(1, (sx + sy) / 2))) return;
   const im = pets[type];
   if (!im?.naturalWidth) return;
-  const wild = type === 9;
+  const wild = type === OrbiPets.wild;
+  const rogueM = g.settings.rogue;
+  const isVert = !!(prefs.verticalHint && rogueM && rogueM.verticalPets?.includes(type));
+  const isJue = type === 6 && !!rogueM;
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(rot);
@@ -2035,12 +2811,67 @@ function tile(type, x, y, sx = 1, sy = 1, rot = 0, light = false, frozen = false
     frozen ? '#8ee8ff' : wild ? '#ffdc57' : light ? '#c1ffed' : '#fffdf2',
     3,
   );
-  const h = [0, 91, 82, 83, 88, 83, 70, 87, 98, 108][type],
+  // 诀 (p6) stance ring: cyan-mint (< half energy) / gold (>= half energy)
+  if (isJue) {
+    const high = g.energy >= rogueM.cap / 2;
+    box(-44, -45, 88, 83, 18, null, high ? '#ffcf38d8' : '#58f0d8c8', 3.4);
+  }
+  // Vertical-capable side sheen (Chen Qianyu / 定向训练)
+  if (isVert) {
+    box(-44, -26, 4, 44, 2, '#9ef7ffdd');
+    box(40, -26, 4, 44, 2, '#9ef7ffdd');
+  }
+  const h = OrbiPets.byId[type].height,
     w = (h * im.naturalWidth) / im.naturalHeight;
   ctx.drawImage(im, -w / 2, -h / 2 - 3, w, h);
   if (wild) {
     sparkle(-31, -31, 8, '#ffcf33');
     sparkle(31, 24, 6, '#fff8c4');
+  }
+  // Small sword arrowheads at top & bottom for vertical-capable tiles
+  if (isVert) {
+    ctx.fillStyle = '#e8ffff';
+    ctx.strokeStyle = '#1b5f78';
+    ctx.lineWidth = 2;
+    for (const dir of [-1, 1]) {
+      const tipY = dir * 42;
+      const baseY = dir * 32;
+      ctx.beginPath();
+      ctx.moveTo(0, tipY);
+      ctx.lineTo(-7, baseY);
+      ctx.lineTo(7, baseY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+  // Marks: 洛茜 wolf claw / 佩丽卡 conductive electric ring
+  if (meta?.mark === 'wolf') {
+    ctx.strokeStyle = '#ff4064';
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = 'round';
+    for (const dx of [-10, 0, 10]) {
+      ctx.beginPath();
+      ctx.moveTo(dx - 6, -34);
+      ctx.lineTo(dx + 6, -14);
+      ctx.stroke();
+    }
+  } else if (meta?.mark === 'conduct') {
+    box(-42, -43, 84, 79, 17, null, '#8ce8ff', 3);
+    box(16, -42, 24, 24, 8, '#1b62a8e6', '#c8f6ff', 1.8);
+    ctx.fillStyle = '#e6fbff';
+    ctx.font = 'bold 15px system-ui';
+    ctx.textAlign = 'center';
+    ctx.fillText('⚡', 28, -24);
+  }
+  // Special attachment corner badge
+  if (meta?.attachment && attachMeta[meta.attachment]) {
+    const am = attachMeta[meta.attachment];
+    box(-42, -42, 26, 26, 8, am.bg, am.edge, 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 15px system-ui';
+    ctx.textAlign = 'center';
+    ctx.fillText(am.icon, -29, -23);
   }
   if (frozen && iceAlpha > 0.01) {
     ctx.save();
@@ -2078,6 +2909,13 @@ function draw() {
   const cols = g.cols,
     W = cols * 100,
     cells = g.size;
+  const upBase = !!g.baseGravityUp;
+  const gridY0 = upBase ? 0 : 100;
+  const trayY = upBase ? ROWS * 100 : 0;
+  const redLineY = upBase ? (ROWS - 1) * 100 : RED_LINE_Y;
+  const dRow = upBase ? ROWS - 1 : 0;
+  const cellY = (row) => gridY0 + row * 100;
+
   ctx.clearRect(0, 0, W, VIRTUAL_H);
   ctx.save();
   if (shake) {
@@ -2090,7 +2928,7 @@ function draw() {
   }
   const idle = g.phase === 'aim',
     picking = g.phase === 'pick',
-    blocked = !!g.board[g.col];
+    blocked = upBase ? !!g.board[(ROWS - 1) * cols + g.col] : !!g.board[g.col];
   const overList = g.overCols();
   const overSet = new Set(overList);
   const overflowing = overList.length > 0 && !g.up;
@@ -2110,24 +2948,24 @@ function draw() {
     const x = i % cols,
       y = Math.floor(i / cols);
     let color;
-    if (y === 0) {
+    if (y === dRow) {
       color = x % 2 ? '#44234a' : '#4d2853';
-      if (g.up) color = x % 2 ? '#4d3a7f' : '#55438b';
+      if (g.gravityUp) color = x % 2 ? '#4d3a7f' : '#55438b';
     } else {
       color = (x + y) % 2 ? '#392957' : '#42315f';
-      if (g.up) color = (x + y) % 2 ? '#48377b' : '#503f86';
+      if (g.gravityUp) color = (x + y) % 2 ? '#48377b' : '#503f86';
     }
     if (idle && x === g.col) {
       color =
         blocked || previewOverDanger
-          ? y === 0
+          ? y === dRow
             ? '#9a2f52'
             : '#7c3252'
           : previewWillMatch
             ? y % 2
               ? '#5b5848'
               : '#65604d'
-            : y === 0
+            : y === dRow
               ? '#3b5868'
               : y % 2
                 ? '#38606b'
@@ -2138,21 +2976,45 @@ function draw() {
       const base = (x + y) % 2 ? '#434' : '#435';
       color = selectedLane
         ? blocked || previewOverDanger ? '#834' : previewWillMatch ? '#765' : '#465'
-        : y === 0 ? '#53354a' : base;
+        : y === dRow ? '#53354a' : base;
     }
-    box(x * 100 + 1, y * 100 + 101, 98, 98, 7, color);
+    box(x * 100 + 1, cellY(y) + 1, 98, 98, 7, color);
+  }
+
+  // Global vertical border shimmer rails
+  if (prefs.verticalHint && g.settings.rogue?.allVertical) {
+    const railGrad = ctx.createLinearGradient(0, gridY0, 0, gridY0 + ROWS * 100);
+    railGrad.addColorStop(0, 'rgba(130, 240, 255, 0)');
+    railGrad.addColorStop(0.5, 'rgba(130, 240, 255, 0.72)');
+    railGrad.addColorStop(1, 'rgba(130, 240, 255, 0)');
+    box(0, gridY0, 6, ROWS * 100, 3, railGrad);
+    box(W - 6, gridY0, 6, ROWS * 100, 3, railGrad);
+  }
+
+  // Falling rock telegraph highlight
+  const tgRock = g.rogue?.telegraph?.type === 'falling_rock' ? g.rogue.telegraph : null;
+  if (tgRock && tgRock.targetCol !== undefined) {
+    const tc = tgRock.targetCol;
+    ctx.save();
+    ctx.setLineDash([10, 7]);
+    box(tc * 100 + 4, gridY0 + 4, 92, ROWS * 100 - 8, 10, 'rgba(255, 190, 90, 0.08)', '#ffc658bb', 3);
+    ctx.restore();
+    ctx.fillStyle = '#ffda7a';
+    ctx.font = 'bold 22px system-ui';
+    ctx.textAlign = 'center';
+    ctx.fillText('🪨 ' + tgRock.dropsLeft, tc * 100 + 50, gridY0 + 34);
   }
 
   // Breathing red column warning glow for every column crossing the red line (8 tiles high).
   for (const c of overList) {
-    const grad = ctx.createLinearGradient(0, 100, 0, VIRTUAL_H);
+    const grad = ctx.createLinearGradient(0, upBase ? gridY0 + ROWS * 100 : gridY0, 0, upBase ? gridY0 : gridY0 + ROWS * 100);
     grad.addColorStop(0, `rgba(255, 48, 90, ${(0.24 + 0.34 * dangerPulse).toFixed(3)})`);
     grad.addColorStop(0.28, `rgba(255, 48, 90, ${(0.12 + 0.2 * dangerPulse).toFixed(3)})`);
     grad.addColorStop(1, `rgba(255, 48, 90, ${(0.04 + 0.08 * dangerPulse).toFixed(3)})`);
-    box(c * 100 + 2, 101, 96, VIRTUAL_H - 103, 9, grad);
+    box(c * 100 + 2, gridY0 + 1, 96, ROWS * 100 - 3, 9, grad);
     box(
       c * 100 + 3,
-      102,
+      cellY(dRow) + 2,
       94,
       96,
       10,
@@ -2162,12 +3024,13 @@ function draw() {
     );
   }
   if (!g.up && !g.moves.length && g.phase !== 'ceiling') {
+    const secondRow = upBase ? ROWS - 2 : 1;
     for (let c = 0; c < cols; c++) {
-      if (!g.board[c] && g.board[c + cols]) {
+      if (!g.board[dRow * cols + c] && g.board[secondRow * cols + c]) {
         const nearPulse = 0.5 + 0.5 * Math.sin(time * 0.0055) * soft;
         box(
           c * 100 + 4,
-          104,
+          cellY(dRow) + 4,
           92,
           92,
           10,
@@ -2179,12 +3042,12 @@ function draw() {
     }
   }
 
-  if (g.up && soft) {
+  if (g.gravityUp && soft) {
     ctx.save();
     for (let c = 0; c < cols; c++) {
       const x = c * 100 + 50;
       const offset = (time * 0.45 + c * 97) % 720;
-      const y = VIRTUAL_H - offset;
+      const y = gridY0 + ROWS * 100 - offset;
       const gStream = ctx.createLinearGradient(x, y - 90, x, y + 30);
       gStream.addColorStop(0, 'rgba(182, 240, 255, 0)');
       gStream.addColorStop(0.5, 'rgba(196, 224, 255, 0.25)');
@@ -2200,17 +3063,17 @@ function draw() {
   }
 
   if (!retro) {
-    for (let y = 2; y <= ROWS; y++)
-      for (let x = 1; x < cols; x++) sparkle(100 * x, 100 * y, 4.5, '#a88ac270');
+    for (let y = 1; y < ROWS; y++)
+      for (let x = 1; x < cols; x++) sparkle(100 * x, gridY0 + 100 * y, 4.5, '#a88ac270');
   }
 
-  box(0, 0, W, 98, 12, retro ? '#213' : '#271949');
+  box(0, trayY + (upBase ? 2 : 0), W, 98, 12, retro ? '#213' : '#271949');
   if (idle) {
     const x = g.col * 100;
-    if (!retro) box(x + 2, 101, 96, VIRTUAL_H - 103, 10, null, tint, 3);
-    box(x + 10, 94, 80, 5, 2, tint);
+    if (!retro) box(x + 2, gridY0 + 1, 96, ROWS * 100 - 3, 10, null, tint, 3);
+    box(x + 10, upBase ? trayY + 2 : 94, 80, 5, 2, tint);
     if (preview && (!retro || previewWillMatch || previewOverDanger)) {
-      const y = Math.floor(preview.target / cols) * 100 + 150;
+      const y = cellY(Math.floor(preview.target / cols)) + 50;
       ctx.save();
       ctx.setLineDash([9, 6]);
       box(
@@ -2226,26 +3089,55 @@ function draw() {
       ctx.restore();
       ctx.save();
       ctx.globalAlpha = previewWillMatch ? 0.36 : 0.24;
-      tile(g.current, x + 50, y, 0.79, 0.79, 0, false, g.currentFrozen);
+      tile(g.current, x + 50, y, 0.79, 0.79, 0, false, g.currentFrozen, 1, { attachment: g.currentAttachment });
       ctx.restore();
-      for (let j = 143; j < y - 50; j += 26)
-        box(
-          x + 47,
-          j + Math.floor((time * 0.053) % 26) * soft,
-          6,
-          6,
-          3,
-          previewWillMatch ? '#ffe680aa' : previewOverDanger ? '#ff89a299' : '#a1ffdc77',
-        );
+      if (upBase) {
+        for (let j = trayY - 43; j > y + 50; j -= 26)
+          box(
+            x + 47,
+            j - Math.floor((time * 0.053) % 26) * soft,
+            6,
+            6,
+            3,
+            previewWillMatch ? '#ffe680aa' : previewOverDanger ? '#ff89a299' : '#a1ffdc77',
+          );
+      } else {
+        for (let j = 143; j < y - 50; j += 26)
+          box(
+            x + 47,
+            j + Math.floor((time * 0.053) % 26) * soft,
+            6,
+            6,
+            3,
+            previewWillMatch ? '#ffe680aa' : previewOverDanger ? '#ff89a299' : '#a1ffdc77',
+          );
+      }
+      // White sword-light vertical match preview beam
+      if (prefs.verticalHint && preview.verticalLines?.length) {
+        ctx.save();
+        for (const vline of preview.verticalLines) {
+          const vc = vline[0] % cols;
+          const minR = Math.min(...vline.map((i) => Math.floor(i / cols)));
+          const maxR = Math.max(...vline.map((i) => Math.floor(i / cols)));
+          ctx.strokeStyle = 'rgba(225, 255, 255, 0.85)';
+          ctx.lineWidth = 8;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(vc * 100 + 50, cellY(minR) + 18);
+          ctx.lineTo(vc * 100 + 50, cellY(maxR) + 82);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
     }
-    tile(g.current, x + 50, 49 + wave * 2, 0.92, 0.92 - 0.022 * wave, 0, true, g.currentFrozen);
+    tile(g.current, x + 50, trayY + 49 + wave * 2, 0.92, 0.92 - 0.022 * wave, 0, true, g.currentFrozen, 1, { attachment: g.currentAttachment });
     if (blocked) {
       ctx.save();
-      box(x + 15, 16, 70, 66, 16, '#64132ea8', '#ff94aa', 2.5);
+      box(x + 15, trayY + 16, 70, 66, 16, '#64132ea8', '#ff94aa', 2.5);
       ctx.fillStyle = '#fff0f4';
       ctx.font = 'bold 26px system-ui';
       ctx.textAlign = 'center';
-      ctx.fillText('已满', x + 50, 58);
+      ctx.fillText('已满', x + 50, trayY + 58);
       ctx.restore();
     }
   } else if (
@@ -2286,11 +3178,11 @@ function draw() {
                   ? 'TIME UP'
                   : 'OVERFLOW'
               : g.direct
-                ? '清除底行'
+                ? upBase ? '清除顶行' : '清除底行'
                 : '换位中';
-    ctx.fillText(text, W / 2, 63);
-    sparkle(W / 2 - 183 + wave * 4, 50, 13, '#ffe18b');
-    sparkle(W / 2 + 183 - wave * 4, 50, 13, '#ffe18b');
+    ctx.fillText(text, W / 2, trayY + 63);
+    sparkle(W / 2 - 183 + wave * 4, trayY + 50, 13, '#ffe18b');
+    sparkle(W / 2 + 183 - wave * 4, trayY + 50, 13, '#ffe18b');
   }
   if (
     !idle &&
@@ -2299,7 +3191,7 @@ function draw() {
     !g.direct &&
     !['over', 'swap', 'drop', 'draft', 'victory'].includes(g.phase)
   ) {
-    tile(g.current, g.col * 100 + 50, 49 + wave * 2, 0.92, 0.92 - 0.022 * wave, 0, true, g.currentFrozen);
+    tile(g.current, g.col * 100 + 50, trayY + 49 + wave * 2, 0.92, 0.92 - 0.022 * wave, 0, true, g.currentFrozen, 1, { attachment: g.currentAttachment });
   }
 
   const dt = g.duration ? g.elapsed / g.duration : 0;
@@ -2307,7 +3199,7 @@ function draw() {
     const type = g.board[i];
     if (!type || g.moves.some((m) => m.from === i)) continue;
     const x = (i % cols) * 100 + 50,
-      y = Math.floor(i / cols) * 100 + 150;
+      y = cellY(Math.floor(i / cols)) + 50;
     let sx = 1,
       sy = 1,
       oy = 0;
@@ -2347,6 +3239,7 @@ function draw() {
       false,
       !!g.frozen[i],
       cracking ? Math.max(0, 1 - dt * 1.15) : 1,
+      { attachment: g.attachments[i], rockHp: g.rocks[i], mark: g.marks[i] },
     );
     ctx.globalAlpha = 1;
     if (idle && previewMatchSet.has(i)) {
@@ -2363,7 +3256,7 @@ function draw() {
       );
       sparkle(x + 32, y - 32, 7 + 2 * glow, '#fff5a6');
     }
-    if (overSet.has(i)) {
+    if (overSet.has(i % cols) && Math.floor(i / cols) === dRow) {
       box(
         x - 47,
         y - 47,
@@ -2378,7 +3271,7 @@ function draw() {
   }
 
   for (let k = 0; k < g.moves.length; k++) {
-    const { from, to, type, frozen } = g.moves[k];
+    const { from, to, type, frozen, attachment, rockHp, mark } = g.moves[k];
     const a = ((from % cols) + cols) % cols,
       b = to % cols,
       u = Math.floor(from / cols),
@@ -2394,16 +3287,18 @@ function draw() {
     tile(
       type,
       50 + 100 * (a + (b - a) * t) + (arc * (v - u)) / norm,
-      150 + 100 * (u + (v - u) * t) - (arc * (b - a)) / norm,
+      gridY0 + 50 + 100 * (u + (v - u) * t) - (arc * (b - a)) / norm,
       1 - 0.09 * squish,
       1 + 0.14 * squish,
       0.07 * squish,
       false,
       !!frozen,
+      1,
+      { attachment, rockHp, mark },
     );
   }
 
-  // Red warning line right below the top row (y = 200).
+  // Red warning line: below row 0 normally, above row 7 during upward gravity anomaly.
   ctx.save();
   if (overflowing) {
     ctx.shadowColor = '#ff2652';
@@ -2411,35 +3306,35 @@ function draw() {
     ctx.strokeStyle = `rgba(255, 64, 102, ${(0.7 + 0.3 * dangerPulse).toFixed(3)})`;
     ctx.lineWidth = 6;
     ctx.beginPath();
-    ctx.moveTo(4, RED_LINE_Y);
-    ctx.lineTo(W - 4, RED_LINE_Y);
+    ctx.moveTo(4, redLineY);
+    ctx.lineTo(W - 4, redLineY);
     ctx.stroke();
     ctx.strokeStyle = '#ffd0da';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(4, RED_LINE_Y);
-    ctx.lineTo(W - 4, RED_LINE_Y);
+    ctx.moveTo(4, redLineY);
+    ctx.lineTo(W - 4, redLineY);
     ctx.stroke();
   } else {
     ctx.strokeStyle = '#ff4d72cc';
     ctx.lineWidth = 3.8;
     ctx.setLineDash([14, 9]);
     ctx.beginPath();
-    ctx.moveTo(6, RED_LINE_Y);
-    ctx.lineTo(W - 6, RED_LINE_Y);
+    ctx.moveTo(6, redLineY);
+    ctx.lineTo(W - 6, redLineY);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.fillStyle = '#ff5c7ee0';
     ctx.beginPath();
-    ctx.moveTo(4, RED_LINE_Y - 7);
-    ctx.lineTo(15, RED_LINE_Y);
-    ctx.lineTo(4, RED_LINE_Y + 7);
+    ctx.moveTo(4, redLineY - 7);
+    ctx.lineTo(15, redLineY);
+    ctx.lineTo(4, redLineY + 7);
     ctx.closePath();
     ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(W - 4, RED_LINE_Y - 7);
-    ctx.lineTo(W - 15, RED_LINE_Y);
-    ctx.lineTo(W - 4, RED_LINE_Y + 7);
+    ctx.moveTo(W - 4, redLineY - 7);
+    ctx.lineTo(W - 15, redLineY);
+    ctx.lineTo(W - 4, redLineY + 7);
     ctx.closePath();
     ctx.fill();
   }
@@ -2447,7 +3342,7 @@ function draw() {
 
   if (picking) {
     const allowFrozen = !!g.settings.rogue?.swapFrozenAllowed;
-    const cursorBlocked = !!g.frozen[g.cursor] && !allowFrozen;
+    const cursorBlocked = g.board[g.cursor] === OrbiBoard.ROCK || (!!g.frozen[g.cursor] && !allowFrozen);
     const firstHighlight = swapDrag && swapDrag.moved ? swapDrag.startIdx : g.picked;
     for (const [index, color] of [
       [firstHighlight, '#ffdc48'],
@@ -2455,8 +3350,8 @@ function draw() {
     ]) {
       if (index < 0) continue;
       const x = (index % cols) * 100,
-        y = Math.floor(index / cols) * 100 + 100;
-      const idxBlocked = !!g.frozen[index] && !allowFrozen;
+        y = cellY(Math.floor(index / cols));
+      const idxBlocked = g.board[index] === OrbiBoard.ROCK || (!!g.frozen[index] && !allowFrozen);
       box(
         x + 4,
         y + 4,
@@ -2479,13 +3374,13 @@ function draw() {
       swapDrag &&
       swapDrag.moved &&
       g.cursor !== swapDrag.startIdx &&
-      g.board[g.cursor] &&
+      g.board[g.cursor] > 0 &&
       (allowFrozen || !g.frozen[g.cursor])
     ) {
       const sx = (swapDrag.startIdx % cols) * 100 + 50,
-        sy = Math.floor(swapDrag.startIdx / cols) * 100 + 150;
+        sy = cellY(Math.floor(swapDrag.startIdx / cols)) + 50;
       const tx = (g.cursor % cols) * 100 + 50,
-        ty = Math.floor(g.cursor / cols) * 100 + 150;
+        ty = cellY(Math.floor(g.cursor / cols)) + 50;
       ctx.save();
       ctx.strokeStyle = '#ffec7d';
       ctx.lineWidth = 6;
@@ -2506,12 +3401,12 @@ function draw() {
     const pillW = fontSize * 9,
       pillH = fontSize * 1.64,
       px = W / 2 - pillW / 2,
-      py = RED_LINE_Y - pillH / 2;
+      py = redLineY - pillH / 2;
     const scale = urgent ? 1 + 0.055 * dangerPulse : 1;
     ctx.save();
-    ctx.translate(W / 2, RED_LINE_Y);
+    ctx.translate(W / 2, redLineY);
     ctx.scale(scale, scale);
-    ctx.translate(-W / 2, -RED_LINE_Y);
+    ctx.translate(-W / 2, -redLineY);
     box(px, py, pillW, pillH, 22, '#2d0b1eee', urgent ? '#ff9eb2' : '#ff5f80', 3.5);
     const barW = (pillW - 14) * ratio;
     if (barW > 4) {
@@ -2521,9 +3416,249 @@ function draw() {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = urgent ? '#fff7a8' : '#ffffff';
-    ctx.fillText((g.overflowFrozen ? '已冻结 ' : '⚠ 超线 ') + rescueTime(remain) + 's', W / 2, RED_LINE_Y + 1);
+    ctx.fillText((g.overflowFrozen ? '已冻结 ' : '⚠ 超线 ') + rescueTime(remain) + 's', W / 2, redLineY + 1);
     ctx.restore();
     ctx.textBaseline = 'alphabetic';
+  }
+
+  // Phase 4 character VFX layer (Zhuang Fangyi strictly gold/bright-white/warm-yellow, NEVER purple!)
+  vfx = vfx.filter((v) => time - v.t < v.life);
+  for (const v of vfx) {
+    const p = (time - v.t) / v.life;
+    const alpha = Math.min(1, (1 - p) * 2.2);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (v.kind === 'pet7_col' && v.col !== undefined) {
+      const cx = v.col * 100 + 50;
+      // 5-phase sequence: 0-0.12 dim -> 0.12-0.31 3 swords -> 0.31-0.49 gold arcs -> 0.49-0.66 main beam -> 0.66-1 dissipate
+      if (p < 0.72) {
+        ctx.fillStyle = `rgba(28, 20, 8, ${(0.34 * Math.sin(Math.min(1, p / 0.72) * Math.PI)).toFixed(3)})`;
+        ctx.fillRect(0, gridY0, W, ROWS * 100);
+      }
+      if (p >= 0.08 && p < 0.56) {
+        const sp = Math.min(1, (p - 0.08) / 0.23);
+        const sAlpha = p < 0.46 ? 1 : (0.56 - p) / 0.1;
+        ctx.save();
+        ctx.globalAlpha = alpha * Math.max(0, sAlpha);
+        for (const [k, ox] of [[-1, -38], [0, 0], [1, 38]]) {
+          const shown = sp >= (k + 1) * 0.28;
+          if (!shown) continue;
+          const sx = cx + ox, sy = gridY0 + 66 + Math.abs(k) * 18;
+          ctx.fillStyle = '#fff9d6';
+          ctx.strokeStyle = '#ffbf33';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy + 44);
+          ctx.lineTo(sx - 9, sy - 16);
+          ctx.lineTo(sx, sy - 34);
+          ctx.lineTo(sx + 9, sy - 16);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+      if (p >= 0.28 && p < 0.62) {
+        ctx.strokeStyle = '#ffe159';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(cx - 46, gridY0 + 8);
+        ctx.lineTo(cx - 46, gridY0 + ROWS * 100 - 8);
+        ctx.moveTo(cx + 46, gridY0 + 8);
+        ctx.lineTo(cx + 46, gridY0 + ROWS * 100 - 8);
+        ctx.stroke();
+      }
+      if (p >= 0.42) {
+        const bp = (p - 0.42) / 0.58;
+        const beamW = 98 * (1 - bp * 0.52);
+        const grad = ctx.createLinearGradient(cx - beamW / 2, 0, cx + beamW / 2, 0);
+        grad.addColorStop(0, 'rgba(255, 198, 46, 0)');
+        grad.addColorStop(0.24, 'rgba(255, 224, 86, 0.9)');
+        grad.addColorStop(0.5, 'rgba(255, 255, 240, 1)');
+        grad.addColorStop(0.76, 'rgba(255, 224, 86, 0.9)');
+        grad.addColorStop(1, 'rgba(255, 198, 46, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(cx - beamW / 2, gridY0, beamW, ROWS * 100);
+        if (Array.isArray(v.sideCols)) {
+          for (const sc of v.sideCols) {
+            const sx = sc * 100 + 50;
+            const sw = 44 * (1 - bp * 0.5);
+            ctx.fillStyle = `rgba(255, 226, 98, ${(0.55 * (1 - bp)).toFixed(3)})`;
+            ctx.fillRect(sx - sw / 2, gridY0, sw, ROWS * 100);
+          }
+        }
+        for (let s = -1; s <= 1; s++) {
+          sparkle(cx + s * 32, gridY0 + 70 + bp * 540, 16 * (1 - bp * 0.45), '#fffbe0');
+        }
+      }
+    } else if (v.kind === 'pet7_3') {
+      for (const idx of v.targets || []) {
+        const tx = (idx % cols) * 100 + 50, ty = cellY(Math.floor(idx / cols)) + 50;
+        ctx.strokeStyle = '#ffdf5e';
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.moveTo(tx, gridY0);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        sparkle(tx, ty, 24 * (1 - p * 0.3), '#fffbe0');
+      }
+    } else if (v.kind === 'pet3_dusk') {
+      // Warm crimson-orange edge glow + diagonal flaming greatsword + radial heatwave + melt rings
+      const glowA = Math.sin(p * Math.PI) * 0.42;
+      const edgeG = ctx.createRadialGradient(W / 2, gridY0 + ROWS * 50, 160, W / 2, gridY0 + ROWS * 50, W * 0.72);
+      edgeG.addColorStop(0, 'rgba(255, 110, 40, 0)');
+      edgeG.addColorStop(1, `rgba(255, 86, 36, ${glowA.toFixed(3)})`);
+      ctx.fillStyle = edgeG;
+      ctx.fillRect(0, gridY0, W, ROWS * 100);
+      if (p < 0.45) {
+        const sp = p / 0.45;
+        ctx.strokeStyle = '#ff9842';
+        ctx.lineWidth = 30 * (1 - sp * 0.4);
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(-40, gridY0 + ROWS * 100 - sp * 120);
+        ctx.lineTo(W * sp + 40, gridY0 + ROWS * 100 * (1 - sp));
+        ctx.stroke();
+        ctx.strokeStyle = '#fff3b8';
+        ctx.lineWidth = 10 * (1 - sp * 0.5);
+        ctx.stroke();
+      }
+      const r = 100 + p * 560;
+      ctx.strokeStyle = 'rgba(255, 130, 52, 0.85)';
+      ctx.lineWidth = 22 * (1 - p * 0.7);
+      ctx.beginPath();
+      ctx.arc(W / 2, gridY0 + ROWS * 50, r, 0, Math.PI * 2);
+      ctx.stroke();
+      for (const idx of v.targets || []) {
+        const tx = (idx % cols) * 100 + 50, ty = cellY(Math.floor(idx / cols)) + 50;
+        ctx.strokeStyle = 'rgba(255, 198, 92, 0.85)';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.arc(tx, ty, 18 + p * 34, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else if (v.kind === 'pet1_ink' && v.from !== undefined && v.to !== undefined) {
+      const x1 = (v.from % cols) * 100 + 50, y1 = cellY(Math.floor(v.from / cols)) + 50;
+      const x2 = (v.to % cols) * 100 + 50, y2 = cellY(Math.floor(v.to / cols)) + 50;
+      ctx.strokeStyle = 'rgba(235, 240, 255, 0.85)';
+      ctx.lineWidth = 10 * (1 - p * 0.6);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.quadraticCurveTo((x1 + x2) / 2, Math.min(y1, y2) - 48, x2, y2);
+      ctx.stroke();
+      sparkle(x1, y1, 16 * (1 - p * 0.5), '#d0d8ff');
+      sparkle(x2, y2, 16 * (1 - p * 0.5), '#d0d8ff');
+    } else if (v.kind === 'pet8_flip') {
+      ctx.strokeStyle = 'rgba(130, 255, 224, 0.72)';
+      ctx.lineWidth = 8 * (1 - p * 0.6);
+      for (let k = 0; k < 3; k++) {
+        const cx = W * (0.2 + k * 0.3);
+        ctx.beginPath();
+        ctx.moveTo(cx - 22, gridY0 + ROWS * 95 * (1 - p));
+        ctx.lineTo(cx, gridY0 + ROWS * 95 * (1 - p) - 40);
+        ctx.lineTo(cx + 22, gridY0 + ROWS * 95 * (1 - p));
+        ctx.stroke();
+      }
+    } else if (v.kind === 'cross_glint') {
+      for (const idx of v.targets || []) {
+        const cx = (idx % cols) * 100 + 50, cy = cellY(Math.floor(idx / cols)) + 50;
+        sparkle(cx, cy, 34 * (1 - p * 0.35), '#ffe97a');
+        ctx.strokeStyle = '#fff9d6';
+        ctx.lineWidth = 6 * (1 - p * 0.6);
+        ctx.beginPath();
+        ctx.moveTo(cx - 48, cy); ctx.lineTo(cx + 48, cy);
+        ctx.moveTo(cx, cy - 48); ctx.lineTo(cx, cy + 48);
+        ctx.stroke();
+      }
+    } else if (v.kind === 'pet12_qi' && v.col !== undefined) {
+      const cx = v.col * 100 + 50;
+      ctx.strokeStyle = '#e8ffff';
+      ctx.lineWidth = 18 * (1 - p * 0.5);
+      ctx.beginPath();
+      ctx.moveTo(cx, gridY0 + ROWS * 100);
+      ctx.lineTo(cx, gridY0);
+      ctx.stroke();
+    } else if (v.kind === 'pet10_slash' && v.row !== undefined) {
+      const ry = cellY(v.row) + 50;
+      ctx.strokeStyle = '#b8f4ff';
+      ctx.lineWidth = 26 * (1 - p * 0.6);
+      ctx.beginPath();
+      ctx.moveTo(0, ry);
+      ctx.lineTo(W, ry);
+      ctx.stroke();
+    } else if ((v.kind === 'pet13_chain' || v.kind === 'pet13_spark') && v.targets?.length) {
+      ctx.strokeStyle = '#9ee8ff';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      const first = v.origin !== undefined ? v.origin : v.targets[0];
+      ctx.moveTo((first % cols) * 100 + 50, cellY(Math.floor(first / cols)) + 50);
+      for (const idx of v.targets) {
+        ctx.lineTo((idx % cols) * 100 + 50, cellY(Math.floor(idx / cols)) + 50);
+      }
+      ctx.stroke();
+      for (const idx of v.targets) {
+        sparkle((idx % cols) * 100 + 50, cellY(Math.floor(idx / cols)) + 50, 18, '#e8fbff');
+      }
+    } else if (v.kind === 'pet2_claw') {
+      for (const idx of v.targets || []) {
+        const tx = (idx % cols) * 100 + 50, ty = cellY(Math.floor(idx / cols)) + 50;
+        ctx.strokeStyle = '#ff486c';
+        ctx.lineWidth = 6;
+        for (const d of [-16, 0, 16]) {
+          ctx.beginPath();
+          ctx.moveTo(tx + d - 18, ty - 28);
+          ctx.lineTo(tx + d + 18, ty + 28);
+          ctx.stroke();
+        }
+      }
+    } else if (v.kind === 'pet4_tornado') {
+      for (const idx of v.targets || []) {
+        const cx = (idx % cols) * 100 + 50;
+        ctx.strokeStyle = '#7cf7e4';
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.moveTo(cx - 26, gridY0 + ROWS * 100 * (1 - p));
+        ctx.quadraticCurveTo(cx + 34, gridY0 + ROWS * 50, cx, gridY0);
+        ctx.stroke();
+      }
+    } else if (
+      v.kind === 'sec_ignite' ||
+      v.kind === 'cross_blast' ||
+      v.kind === 'evo3_ember_blast' ||
+      v.kind === 'evo6_pohui' ||
+      v.kind === 'evo9_cross'
+    ) {
+      const ctr = v.center !== undefined ? v.center : v.targets?.[0] ?? 0;
+      const cx = (ctr % cols) * 100 + 50, cy = cellY(Math.floor(ctr / cols)) + 50;
+      const rad = 45 + p * 125;
+      ctx.strokeStyle = v.kind === 'evo9_cross' ? '#ffe878' : v.kind === 'evo6_pohui' ? '#8cffdf' : '#ff9848';
+      ctx.lineWidth = 14 * (1 - p * 0.65);
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.stroke();
+      sparkle(cx, cy, 30 * (1 - p * 0.3), '#fff8c8');
+    } else if (v.kind === 'evo12_cross_slash') {
+      const ctr = v.center !== undefined ? v.center : v.targets?.[0] ?? 0;
+      const cx = (ctr % cols) * 100 + 50, cy = cellY(Math.floor(ctr / cols)) + 50;
+      ctx.strokeStyle = '#e8ffff';
+      ctx.lineWidth = 16 * (1 - p * 0.55);
+      ctx.beginPath();
+      ctx.moveTo(cx - 240, cy); ctx.lineTo(cx + 240, cy);
+      ctx.moveTo(cx, cy - 240); ctx.lineTo(cx, cy + 240);
+      ctx.stroke();
+    } else if (v.kind === 'evo8_arrows' || v.kind === 'evo10_phantom' || v.kind === 'perma_shock') {
+      for (const idx of v.targets || []) {
+        const tx = (idx % cols) * 100 + 50, ty = cellY(Math.floor(idx / cols)) + 50;
+        ctx.strokeStyle = v.kind === 'evo8_arrows' ? '#92ffdb' : '#b8eaff';
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.moveTo(tx - 18, ty - 70 * (1 - p * 0.5));
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+        sparkle(tx, ty, 20 * (1 - p * 0.35), '#ffffff');
+      }
+    }
+    ctx.restore();
   }
 
   particles = particles.filter((p) => time - p.t < p.life);
@@ -2612,6 +3747,7 @@ function frame(now) {
       !g.overflowing &&
       !particles.length &&
       !fly.length &&
+      !vfx.length &&
       !shake &&
       !spring.some(Boolean);
     if (!resting || now - lastPaint >= 30) {
@@ -2734,6 +3870,7 @@ async function makeCard(record) {
   }
   const extras = [];
   if (record.rogueWon) extras.push('🏆 零号委托通关');
+  if (record.rogueArch) extras.push(record.rogueArch);
   if (record.rogueCards) extras.push('构筑 ' + record.rogueCards + ' 张卡');
   if (record.blitzAddedMs) extras.push('连击加时 +' + Math.round(record.blitzAddedMs / 1000) + 's');
   if (record.mode !== 'rogue') {
