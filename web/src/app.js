@@ -1,8 +1,12 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
+const DEFAULT_SHARE_URL = 'https://sonderego.github.io/OrbiPom-POP/';
 const hosted = /^https?:$/.test(location.protocol);
-// Mirrors and Pages may use different subdirectories. Never share tokens or hashes.
-const url = hosted ? location.origin + location.pathname : '';
+const isLoopback = /^(localhost|127\.0\.0\.1|\[::1\])$/i.test(location.hostname);
+const shareFallback = !hosted || isLoopback;
+// Mirrors and Pages may use different subdirectories. Local previews fall back to the live Pages URL.
+const url = shareFallback ? DEFAULT_SHARE_URL : location.origin + location.pathname;
+let qrCanvas = null;
 const board = $('board'),
   ctx = board.getContext('2d');
 const modal = $('modal');
@@ -2390,7 +2394,10 @@ function showDialog(which, meta = null) {
           ? '我在 ' + g.daily + ' 今日挑战得了 ' + g.points + ' 分，同盘来战！'
           : '我在' + modeName(g.mode) + '得了 ' + g.points + ' 分，扫码来挑战！'
         : '扫码即可开玩，或把链接发给朋友。';
+    $('shareNote').hidden = !shareFallback;
+    if (shareFallback) $('shareNote').textContent = '当前为本地试玩，二维码与链接已指向线上正式版。';
     $('url').value = url;
+    $('copyQR').hidden = !(qrCanvas && navigator.clipboard?.write && typeof ClipboardItem !== 'undefined');
     $('native').hidden = !navigator.share;
     $('copy').textContent = g.phase === 'over' ? '复制成绩和链接' : '复制链接';
   }
@@ -2608,7 +2615,7 @@ $('audio').onclick = () => {
   awaken();
   sound('tap');
 };
-$('shareBtn').onclick = $('showScore').onclick = () => showDialog('share');
+$('shareBtn').onclick = $('homeShare').onclick = $('pauseShare').onclick = $('showScore').onclick = () => showDialog('share');
 $('guide').onclick = $('pauseHelp').onclick = () => showDialog('help');
 $('pauseBtn').onclick = () => showDialog('pause');
 $('close').onclick = $('resume').onclick = $('done').onclick = closeDialog;
@@ -2650,6 +2657,22 @@ $('copy').onclick = async () => {
       $('copy').textContent = original;
       $('url').value = url;
     }
+  }, 1800);
+};
+$('copyQR').onclick = async () => {
+  if (!qrCanvas || !navigator.clipboard?.write || typeof ClipboardItem === 'undefined') return;
+  const btn = $('copyQR');
+  const prev = btn.textContent;
+  try {
+    const blob = await new Promise((resolve) => qrCanvas.toBlob(resolve, 'image/png'));
+    if (!blob) throw Error('PNG unavailable');
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+    btn.textContent = '已复制二维码！';
+  } catch {
+    btn.textContent = '请点击保存二维码';
+  }
+  setTimeout(() => {
+    btn.textContent = prev;
   }, 1800);
 };
 $('native').onclick = async () => {
@@ -4109,7 +4132,7 @@ soundButton();
 bgmButton();
 applyBg(false);
 sync();
-if (hosted) {
+if (url && typeof qrMaker !== 'undefined') {
   const canvas = document.createElement('canvas');
   qrMaker.toCanvas(
     canvas,
@@ -4121,12 +4144,13 @@ if (hosted) {
         $('saveQR').hidden = true;
         return;
       }
+      qrCanvas = canvas;
       $('qr').src = $('saveQR').href = canvas.toDataURL('image/png');
     },
   );
   if (location.hash === '#showQR') showDialog('share');
 } else {
-  $('shareBtn').hidden = $('showScore').hidden = true;
+  $('shareBtn').hidden = $('homeShare').hidden = $('pauseShare').hidden = $('showScore').hidden = true;
 }
 
 // Render independently of the viewport. All art uses the current origin.
@@ -4223,13 +4247,13 @@ async function makeCard(record) {
   if (extras.length) {
     label(extras.join('  ·  '), 540, 908, 27, '#e2d7ff', 840);
   }
-  const cx = hosted ? 414 : 540;
+  const cx = url ? 414 : 540;
   for (const [i, id] of lineup.entries()) {
     const d = [118, 134, 162, 148, 118][i];
     fit(pets[id], cx + (i - 2) * 112, 1050 - (i === 2 ? 18 : 0), d, d);
   }
   label(day(record.date) + ' · ' + bg.name, cx, 1176, 30, cream);
-  if (hosted) {
+  if (url) {
     const stamp = document.createElement('canvas');
     await qrMaker.toCanvas(stamp, url, {
       errorCorrectionLevel: 'Q',

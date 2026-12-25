@@ -174,7 +174,7 @@
           <button id="audio" class="glass circle" title="关闭音效" aria-label="关闭音效">
             <svg><use href="#sound" /></svg>
           </button>
-          <button id="shareBtn" class="glass circle" title="分享游戏" aria-label="分享游戏">
+          <button id="shareBtn" class="glass circle" title="分享游戏（链接与二维码）" aria-label="分享游戏（链接与二维码）">
             <svg><use href="#share" /></svg>
           </button>
           <button id="pauseBtn" class="glass circle" title="暂停游戏" aria-label="暂停游戏" hidden>
@@ -226,6 +226,7 @@
                 <span id="startText">开始游戏</span>
               </button>
               <button id="guide"><svg><use href="#help" /></svg>玩法说明</button>
+              <button id="homeShare"><svg><use href="#share" /></svg>分享游戏</button>
             </div>
             <button id="fresh" hidden>开始新对局</button>
           </div>
@@ -397,6 +398,7 @@
             <button class="vgaToggle" role="switch" aria-checked="false" hidden>VGA 复古视效</button>
             <button class="go" id="resume">继续游戏</button>
             <button id="pauseHelp" class="minor">玩法说明</button>
+            <button id="pauseShare" class="minor">分享游戏</button>
             <button id="restart" class="minor">重新开始</button>
             <button id="quit" class="minor">保存并返回主菜单</button>
           </div>
@@ -587,10 +589,17 @@
           </div>
           <div id="sharePanel" hidden>
             <p id="shareLine"></p>
-            <img id="qr" alt="扫码打开消除！山团团！" />
+            <p id="shareNote" class="shareNote" hidden></p>
+            <div class="shareQrBox">
+              <img id="qr" alt="扫码打开消除！山团团！" />
+              <span class="shareQrTip">微信 / 手机扫码即玩</span>
+            </div>
             <input id="url" aria-label="游戏链接" readonly />
             <button id="copy" class="go">复制链接</button>
-            <a class="minor" id="saveQR" download="OrbiPom-QR.png">保存二维码</a>
+            <div class="shareActions">
+              <a class="minor" id="saveQR" download="OrbiPom-QR.png">保存二维码</a>
+              <button class="minor" id="copyQR" hidden>复制二维码</button>
+            </div>
             <button class="minor" id="native" hidden>系统分享</button>
           </div>
         </div>

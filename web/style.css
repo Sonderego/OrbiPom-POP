@@ -1007,19 +1007,59 @@ dialog .go {
 .minor:hover {
   color: var(--mint);
 }
+.shareNote {
+  margin: 4px 0 0;
+  font-size: 0.85rem;
+  color: #cdbdf5;
+}
+.shareQrBox {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  margin: 14px auto 16px;
+  padding: 12px 12px 10px;
+  border-radius: 22px;
+  background: #ffffff;
+  box-shadow: 0 10px 28px #12083355;
+}
 #qr {
-  border-radius: 18px;
-  width: min(50vw, 230px);
-  margin: 14px auto 18px;
+  border-radius: 12px;
+  width: min(48vw, 214px);
+  margin: 0;
   pointer-events: auto;
+}
+.shareQrTip {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #3a236b;
+  letter-spacing: 0.04em;
+}
+.shareActions {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  width: min(94%, 280px);
+  margin: 0 auto 8px;
+}
+.shareActions > * {
+  flex: 1 1 0;
+  width: auto;
+  margin: 0;
+  border-radius: 24px;
+  background: #21194b8c;
+  border: 1px solid #9584e1;
 }
 #url {
   width: 100%;
-  font-size: 1rem;
-  padding: 8px;
+  font-size: 0.92rem;
+  padding: 9px 10px;
   background: #2a195e;
   border-radius: 10px;
   border: 1px solid #aa88cd;
+  color: #fff6e6;
+  text-align: center;
   user-select: text;
   -webkit-user-select: text;
 }
@@ -1364,16 +1404,15 @@ dialog .go {
 }
 .homeLinks {
   display: grid;
-  grid-template-columns: 1.7fr 1fr;
+  grid-template-columns: 1fr 1fr;
   width: 100%;
-  gap: 12px;
+  gap: 10px 12px;
   padding-bottom: 4px;
 }
-#start, #guide {
-  min-height: clamp(48px, 7dvh, 62px);
-  border-radius: 17px;
-}
 #start {
+  grid-column: 1 / -1;
+  min-height: clamp(48px, 6.8dvh, 60px);
+  border-radius: 17px;
   font-size: clamp(17px, 4.7vw, 24px);
   background: linear-gradient(170deg, #fff192, #ffc64d 84%);
   color: #48234c;
@@ -1384,11 +1423,18 @@ dialog .go {
 #start::before { display: none; }
 #start:hover { transform: translateY(-1px); }
 #start:active { transform: translateY(3px); }
-#guide {
+#guide, #homeShare {
+  min-height: clamp(42px, 5.4dvh, 50px);
+  border-radius: 15px;
   color: #fffaff;
-  font-size: clamp(13px, 3.6vw, 17px);
+  font-size: clamp(13px, 3.6vw, 16px);
   background: #bcb1ff1f;
   border: 1px solid #c4baff73;
+  gap: 7px;
+}
+#guide:hover, #homeShare:hover {
+  background: #bcb1ff33;
+  border-color: #dcd4ffaa;
 }
 #fresh { padding: 13px 18px 2px; color: #e0ddff; }
 .vgaToggle {
@@ -1442,8 +1488,8 @@ dialog .go {
   .launchPad { width: 57%; margin-top: 0; padding: 10px 7px; border-radius: 20px; }
   .modes button { font-size: clamp(10px, 1.45vw, 14px); height: 54px; border-radius: 12px; }
   .dailyMeta { font-size: 12px; }
-  #start { font-size: 16px; }
-  #guide { font-size: 12px; }
+  #start { font-size: 16px; min-height: 44px; }
+  #guide, #homeShare { font-size: 12px; min-height: 36px; }
 }
 @media (max-width: 355px) {
   .modes button { font-size: 11px; }

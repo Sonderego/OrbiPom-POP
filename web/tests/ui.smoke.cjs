@@ -292,3 +292,19 @@ test('进化展示两个前置和伙伴，点按跳过不投放，图鉴区分�
   assert.equal(await page.evaluate(()=>g.drops),0);
   assert.ok(!await page.isVisible('#evoOverlay'));
 });
+
+test('首页、顶栏和暂停菜单均可打开分享游戏弹窗并生成链接与二维码', async t => {
+  const page = await openGame(t, 390, 844);
+  assert.ok(await page.isVisible('#homeShare'));
+  assert.ok(await page.isVisible('#shareBtn'));
+  await page.tap('#homeShare');
+  assert.ok(await page.isVisible('#sharePanel'));
+  assert.equal(await page.inputValue('#url'), 'https://sonderego.github.io/OrbiPom-POP/');
+  assert.ok((await page.getAttribute('#qr', 'src') || '').startsWith('data:image/png;base64,'));
+  await page.tap('#close');
+  await page.tap('#start');
+  await page.tap('#pauseBtn');
+  assert.ok(await page.isVisible('#pauseShare'));
+  await page.tap('#pauseShare');
+  assert.ok(await page.isVisible('#sharePanel'));
+});
