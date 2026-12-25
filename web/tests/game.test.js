@@ -2775,3 +2775,34 @@ test('战术增援首次自然消除追击一次，沙漏跨存档按投放结�
   copy.check(); settle(copy);
   assert.equal(copy.effects.filter(e=>e.card==='invite_11').length,1);
 });
+
+test('精简编队无扩容时正确扣除能量上限，选牌预览与图鉴名称保持一致', () => {
+  const g = cardGame([], [1, 2, 3, 4, 5]);
+  assert.equal(g.settings.cap, 7);
+  const slimPreview = OrbiRogue.previewChanges(g.rogue, 'slim_squad');
+  assert.ok(slimPreview.includes('能量上限 7 → 6'));
+  const miniPreview = OrbiRogue.previewChanges(g.rogue, 'minimalist');
+  assert.ok(miniPreview.includes('主动技能 全部禁用'));
+  assert.ok(miniPreview.includes('暂存 0 → 1 次/投'));
+  const holdPreview = OrbiRogue.previewChanges(g.rogue, 'hold_slot');
+  assert.ok(holdPreview.includes('暂存 0 → 1 次/投'));
+
+  g.rogue.cards = ['slim_squad'];
+  assert.equal(g.settings.cap, 6);
+  g.rogue.cards = ['slim_squad', 'energy_tank'];
+  assert.equal(g.settings.cap, 8); // 7 + ceil(3/2) - 1 = 8
+
+  const h = cardGame(['hold_slot', 'hold_warm']);
+  const prismPreview = OrbiRogue.previewChanges(h.rogue, 'attach_prism');
+  assert.ok(prismPreview.includes('暂存 2 → 1 次/投'));
+
+  for (let id = 1; id <= 13; id++) {
+    const ab = OrbiRogue.PET_ABILITIES[id];
+    const card = OrbiRogue.getCard('pet_' + id);
+    assert.ok(ab && card);
+    assert.equal(card.name.split(' · ').pop(), ab.upgradeName);
+  }
+  for (const c of OrbiRogue.STATIC_CARDS) {
+    assert.ok(c.name && c.benefit, c.id + ' missing text');
+  }
+});

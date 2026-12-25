@@ -182,11 +182,11 @@ function saveCodex(immediate = false) {
   checkAchievements('codex', OrbiCodex.summary(codexState));
 }
 const ATTACH_TIP_TEXT = {
-  blast: '💣 爆破附着：落地引发九宫格爆炸（摧毁冰封与岩石）',
-  lightning: '⚡ 雷电附着：落地向下贯穿雷击（最多 4 格）',
-  prism: '🌈 棱镜附着：落地同化为相邻最多的常规角色',
-  frost: '❄️ 冰霜附着：落地十字攻击并破冰',
-  gravity: '🌀 引力附着：落地将同排附近团团向中心拉拢',
+  blast: '💣 爆破附着：落地引发 3×3 九宫格爆破（可碎冰毁岩）',
+  lightning: '⚡ 雷电附着：落地沿重力方向穿透前方最多 4 格目标（雷暴协议增至 6 格，可碎冰毁岩）',
+  prism: '🌈 棱镜附着：落地自动变色为可触发最大消除的相邻常规伙伴（无消除时取相邻最多）',
+  frost: '❄️ 冰霜附着：落地触发 5 格十字攻击（落点及上下左右，可碎冰毁岩）',
+  gravity: '🌀 引力附着：落地将同行左右最近的团团拉至身旁（遇岩石阻挡）',
 };
 function vfxDuration(base) {
   return Math.round(base * (prefs.animLevel === 'minimal' ? 0.35 : prefs.animLevel === 'compact' ? 0.62 : 1));
