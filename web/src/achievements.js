@@ -201,11 +201,11 @@ const ACHIEVEMENTS = [
     stat: 'totalCleared',
     target: 500,
   },
-  // 肉鸽构筑专属成就 (6)
+  // 零号委托专属成就 (6)
   {
     id: 'rogue_start',
-    name: '初探肉鸽',
-    desc: '在肉鸽模式中完成首次卡牌构筑选择',
+    name: '初次接单',
+    desc: '在零号委托中完成首次卡牌构筑选择',
     cat: 'mode',
     tier: 'bronze',
     icon: '🃏',
@@ -213,7 +213,7 @@ const ACHIEVEMENTS = [
   {
     id: 'rogue_5cards',
     name: '牌组初成',
-    desc: '单局肉鸽模式收集 5 张及以上构筑卡牌',
+    desc: '在一局零号委托中收集 5 张及以上构筑卡牌',
     cat: 'mode',
     tier: 'silver',
     icon: '🎴',
@@ -221,7 +221,7 @@ const ACHIEVEMENTS = [
   {
     id: 'rogue_synergy',
     name: '终末羁绊',
-    desc: '单局肉鸽同时拥有 2 张及以上角色专属应援牌',
+    desc: '在一局零号委托中同时拥有 2 张及以上角色专属应援牌',
     cat: 'growth',
     tier: 'gold',
     icon: '💫',
@@ -229,7 +229,7 @@ const ACHIEVEMENTS = [
   {
     id: 'rogue_shield',
     name: '名刀司命',
-    desc: '在肉鸽模式触发「应急护盾」红线绝境保命',
+    desc: '在零号委托触发「应急护盾」红线绝境保命',
     cat: 'skill',
     tier: 'silver',
     icon: '🛡️',
@@ -237,7 +237,7 @@ const ACHIEVEMENTS = [
   {
     id: 'rogue_win',
     name: '终末构筑师',
-    desc: '肉鸽模式突破 1000 分成功通关',
+    desc: '零号委托突破 1000 分成功通关',
     cat: 'mode',
     tier: 'gold',
     icon: '🏆',
@@ -245,7 +245,7 @@ const ACHIEVEMENTS = [
   {
     id: 'rogue_endless',
     name: '无尽传说',
-    desc: '肉鸽无尽模式单局突破 2000 分',
+    desc: '零号委托无尽模式单局突破 2000 分',
     cat: 'mode',
     tier: 'gold',
     icon: '🌠',

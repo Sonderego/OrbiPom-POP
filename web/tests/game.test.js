@@ -554,7 +554,7 @@ test('固定种子和相同操作产生同一棋盘，恢复后后续序列相�
   for (let i = 0; i < 200; i++) assert.equal(a.roll(), restored.roll());
   assert.notEqual(make(9).seed, make(10).seed);
 });
-test('v4 存档只接受对应 8 行尺寸且落稳的合法棋盘（向后兼容 v3 非肉鸽），拒绝旧版存档，恢复时不共享数组', () => {
+test('v4 存档只接受对应 8 行尺寸且落稳的合法棋盘（向后兼容 v3 非零号委托），拒绝旧版存档，恢复时不共享数组', () => {
   const g = make(17, 'classic');
   assert.equal(g.cols, 8);
   drop(g, 4, 2);
@@ -913,7 +913,7 @@ test('成就系统：30 项成就完整定义、无重复发放、全部触发�
   assert.equal(Object.keys(state.unlocked).length, 30);
 });
 
-test('肉鸽模式：卡池 45 类完整、随机首发 5 伙伴、无自动升级、智能过滤与防能量上限死锁', () => {
+test('零号委托：卡池 45 类完整、随机首发 5 伙伴、无自动升级、智能过滤与防能量上限死锁', () => {
   assert.equal(OrbiRogue.STATIC_CARDS.length, 44); // + dynamic invite_<1..8> = 45 distinct card mechanics
   assert.equal(new Set(OrbiRogue.STATIC_CARDS.map((c) => c.id)).size, 44);
 
@@ -950,7 +950,7 @@ test('肉鸽模式：卡池 45 类完整、随机首发 5 伙伴、无自动升�
   }
 });
 
-test('肉鸽选牌节奏：20 分触发第 1 轮、第 3/6/9 轮为契约轮、重抽、v4 选牌存档防 S/L', () => {
+test('零号委托选牌节奏：20 分触发第 1 轮、第 3/6/9 轮为契约轮、重抽、v4 选牌存档防 S/L', () => {
   const g = make(88, 'rogue');
   const bot = rowStart(7, 9);
   g.points = 18;
@@ -996,7 +996,7 @@ test('肉鸽选牌节奏：20 分触发第 1 轮、第 3/6/9 轮为契约轮、�
   }
 });
 
-test('肉鸽终末地角色应援牌：汤汤水龙卷削最高列、莱万汀熔火焚灭、庄方宜青霆剑、诀双形态、祀减费', () => {
+test('零号委托终末地角色应援牌：汤汤水龙卷削最高列、莱万汀熔火焚灭、庄方宜青霆剑、诀双形态、祀减费', () => {
   const bot = rowStart(7, 9);
 
   // 1) Tangtang (p4): removes topmost tile of the tallest/overflowing column!
@@ -1076,7 +1076,7 @@ test('肉鸽终末地角色应援牌：汤汤水龙卷削最高列、莱万汀�
   assert.equal(g6.points, 3 + Math.round(3 * 1.8));
 });
 
-test('肉鸽机制组合：暖手双槽、冰封换位、脆冰九宫格破冰、超导溢出、绝地双清、极简大师', () => {
+test('零号委托机制组合：暖手双用、冰封换位、脆冰九宫格破冰、超导溢出、绝地双清、极简大师', () => {
   const bot = rowStart(7, 9),
     prev = rowStart(6, 9);
 
@@ -1089,7 +1089,7 @@ test('肉鸽机制组合：暖手双槽、冰封换位、脆冰九宫格破冰�
   assert.equal(gh.holdPiece(), true);
   assert.equal(gh.holdFrozen, false);
   assert.equal(gh.iceBroken, 1);
-  assert.equal(gh.points, 3); // ice_contract +3 per ice break
+  assert.equal(gh.points, 5); // ice_contract +5 per ice break
   assert.equal(gh.holdUsed, false); // 2nd hold still available
   assert.equal(gh.holdPiece(), true);
   assert.equal(gh.holdUsed, true);
@@ -1154,7 +1154,7 @@ test('肉鸽机制组合：暖手双槽、冰封换位、脆冰九宫格破冰�
   assert.equal(gm.points, Math.round(3 * 2.2));
 });
 
-test('肉鸽应急护盾（名刀）红线保命重充 & 1000 分通关与无尽模式', () => {
+test('零号委托应急护盾（名刀）红线保命重充 & 1000 分通关与无尽模式', () => {
   const g = make(30, 'rogue');
   const events = [];
   g.emit = (n, v) => events.push([n, v]);
@@ -1193,4 +1193,133 @@ test('肉鸽应急护盾（名刀）红线保命重充 & 1000 分通关与无尽
   assert.equal(g.finishRogueVictory(), true);
   assert.equal(g.phase, 'over');
   assert.equal(g.endReason, 'victory');
+});
+
+test('换位选格立即冻结红线，取消按剩余时间继续，极速总时钟独立', () => {
+  for (const mode of ['growth', 'classic', 'daily', 'blitz', 'rogue']) {
+    const g = make(101, mode);
+    for (let r = 0; r < ROWS; r++) g.board[r * g.cols] = 1 + (r % 2);
+    g.check();
+    g.energy = 3;
+    g.tick(4999);
+    const before = g.timeLeftMs;
+    g.skill(1);
+    g.tick(6000);
+    g.pick(0);
+    g.tick(3000);
+    assert.equal(g.phase, 'pick');
+    assert.equal(g.overflowRemaining, 1);
+    assert.ok(OrbiGame.valid(g.snapshot()));
+    if (mode === 'blitz') assert.equal(g.timeLeftMs, before - 9000);
+    g.skill(1);
+    assert.equal(g.phase, 'aim');
+    assert.equal(g.overflowRemaining, 1);
+    g.tick(1);
+    assert.equal(g.endReason, 'overflow');
+  }
+});
+
+test('最后 1 毫秒换位三消或清底行，动画及补位完成前不判负', () => {
+  for (const skill of [1, 3]) {
+    const g = make();
+    const bot = rowStart(7);
+    for (let r = 0; r < ROWS; r++) g.board[r * 9] = 1;
+    g.board.splice(bot + 1, 3, 1, 2, 1);
+    g.energy = 7;
+    g.check();
+    g.tick(4999.8);
+    assert.ok(OrbiGame.valid(g.snapshot()));
+    g.skill(skill);
+    if (skill === 1) {
+      g.pick(bot + 2);
+      g.pick(bot + 3);
+    }
+    const phases = new Set();
+    while (g.duration) {
+      phases.add(g.phase);
+      assert.equal(g.overflowMs, 4999.8);
+      g.tick(g.duration - g.elapsed);
+    }
+    assert.ok(phases.has('flash') && phases.has('settle'));
+    assert.equal(g.phase, 'aim');
+    assert.equal(g.overflowing, false);
+    assert.equal(g.overflowMs, 0);
+  }
+});
+
+test('未消除超线列的动画只暂停计时，不重置剩余时间', () => {
+  const g = make();
+  for (let r = 0; r < ROWS; r++) g.board[r * 9] = 2;
+  g.check();
+  g.tick(4750);
+  g.board.splice(rowStart(7) + 3, 3, 3, 3, 3);
+  g.check();
+  settle(g);
+  assert.equal(g.overflowRemaining, 250);
+  g.tick(250);
+  assert.equal(g.endReason, 'overflow');
+});
+
+test('零号委托选牌通知时已切回投放，连续跨档则进入新的一轮，存档同步', () => {
+  const g = make(105, 'rogue');
+  const phases = [];
+  g.emit = (event) => {
+    if (event !== 'cardPicked') return;
+    const snap = g.snapshot();
+    assert.ok(OrbiGame.valid(snap));
+    const restored = new OrbiGame();
+    assert.ok(restored.restore(snap));
+    assert.equal(restored.phase, g.phase);
+    phases.push(g.phase);
+  };
+  g.points = 65;
+  g.check();
+  assert.ok(!g.chooseCard('not_in_offer'));
+  assert.ok(g.chooseCard(g.rogue.offer[0]));
+  assert.deepEqual(phases, ['draft']);
+  const id = g.rogue.offer[0];
+  assert.ok(g.chooseCard(id));
+  assert.deepEqual(phases, ['draft', 'aim']);
+  assert.equal(g.rogue.cards.length, 2);
+  assert.ok(!g.chooseCard(id));
+  assert.equal(g.rogue.offer, null);
+});
+
+test('零号委托选牌预览不改变发牌或存档，缩短红线的契约保留剩余比例', () => {
+  const g = make(14, 'rogue');
+  for (let r = 0; r < ROWS; r++) g.board[r * 9] = 2;
+  g.check();
+  g.tick(4500);
+  g.points = 20;
+  g.check();
+  g.rogue.offer = ['gambler_glass', 'energy_tank', 'wild_contract'];
+  const snap = g.snapshot();
+  for (const id of g.rogue.offer) {
+    const changes = OrbiRogue.previewChanges(g.rogue, id);
+    assert.ok(changes.length);
+    assert.deepEqual(g.snapshot(), snap);
+  }
+  assert.ok(g.chooseCard('gambler_glass'));
+  assert.equal(g.overflowRemaining, 350);
+  assert.equal(g.settings.rogue.scoreMult, 1.5);
+  assert.ok(OrbiGame.valid(g.snapshot()));
+});
+
+test('零号委托新数值与反馈一致，额外分只算一次', () => {
+  const g = make(120, 'rogue');
+  g.points = 20;
+  g.check();
+  g.rogue.offer = ['energy_tank'];
+  g.chooseCard('energy_tank');
+  assert.equal(g.energy, 5);
+  assert.equal(g.settings.cap, 10);
+  g.rogue.cards.push('long_run', 'double_salute', 'combo_score');
+  const bonuses = [];
+  g.emit = (key, value) => { if (key === 'cardBonus') bonuses.push(value); };
+  g.board.splice(rowStart(7), 9, 1, 1, 1, 1, 0, 2, 2, 2, 0);
+  g.check();
+  settle(g);
+  assert.equal(g.points, 20 + 7 + 5 + 12 + 2);
+  assert.equal(g.energy, 9);
+  assert.deepEqual(bonuses, [{ extra: 19, energy: 4 }]);
 });
