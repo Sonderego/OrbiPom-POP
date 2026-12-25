@@ -8,7 +8,7 @@
     <title>消除！山团团！ · OrbiPom! POP!</title>
     <meta
       name="description"
-      content="经典五种，挑战九种。投放、暂存、换位、翻转重力，还有 120 秒极速冲分与成就收集！"
+      content="横排三消、翻转重力，在零号委托中选牌构筑，或挑战 120 秒极速冲分！"
     />
     <meta property="og:type" content="website" />
     <meta property="og:locale" content="zh_CN" />
@@ -122,10 +122,21 @@
         <symbol id="row" viewBox="0 0 24 24">
           <path d="M2 19h20M2 14h4V9H2zm8 0h4V9h-4zm8 0h4V9h-4z" class="stroke" />
         </symbol>
+        <symbol id="settings" viewBox="0 0 24 24">
+          <path class="stroke" d="M10 2h4l.6 2.5 2.2 1.3 2.5-.7 2 3.5-1.8 1.8v3.2l1.8 1.8-2 3.5-2.5-.7-2.2 1.3L14 22h-4l-.6-2.5-2.2-1.3-2.5.7-2-3.5 1.8-1.8v-3.2L2.7 8.6l2-3.5 2.5.7 2.2-1.3Z" />
+          <circle class="stroke" cx="12" cy="12" r="3.2" />
+        </symbol>
         <symbol id="scene" viewBox="0 0 24 24">
           <rect x="3" y="4" width="18" height="16" rx="3" class="stroke" />
           <circle cx="8.5" cy="9.5" r="1.6" fill="currentColor" />
           <path d="m4 17 5-5 4 4 3-3 4 4" class="stroke" />
+        </symbol>
+        <symbol id="calendar" viewBox="0 0 24 24">
+          <rect class="stroke" x="3" y="5" width="18" height="16" rx="3" />
+          <path class="stroke" d="M7 3v4m10-4v4M3 10h18m-12 5 2 2 4-4" />
+        </symbol>
+        <symbol id="console" viewBox="0 0 24 24">
+          <path class="stroke" d="M8 6h8q4 0 5 6l1 5q0 5-6-1H8q-6 6-6 1l1-5q1-6 5-6zM6 11h4m-2-2v4m7-1h.2M18 10h.2" />
         </symbol>
         <symbol id="star" viewBox="0 0 24 24">
           <path d="M12 0Q14 10 24 12Q14 14 12 24Q10 14 0 12Q10 10 12 0" fill="currentColor" />
@@ -147,8 +158,8 @@
             <svg><use href="#medal" /></svg>
             <em id="achBadge">0</em>
           </button>
-          <button id="bgBtn" class="glass circle" title="选择主题背景" aria-label="选择主题背景">
-            <svg><use href="#scene" /></svg>
+          <button id="bgBtn" class="glass circle" title="游戏设置" aria-label="游戏设置">
+            <svg><use href="#settings" /></svg>
           </button>
           <button id="bgmBtn" class="glass circle" title="关闭背景音乐（相见欢）" aria-label="关闭背景音乐（相见欢）">
             <svg><use href="#music" /></svg>
@@ -166,43 +177,56 @@
       </header>
       <section id="home" aria-label="主菜单">
         <div class="welcome">
-          <h1><img src="./assets/title.webp" alt="消除！山团团！" fetchpriority="high" /></h1>
-          <div class="brand">
-            <svg><use href="#star" /></svg>
-            OrbiPom! POP!
-            <svg><use href="#star" /></svg>
+          <div class="showcase">
+            <h1><img src="./assets/title.webp" alt="消除！山团团！" fetchpriority="high" /></h1>
+            <div class="brand" aria-hidden="true">
+              <svg><use href="#star" /></svg> OrbiPom! POP! <svg><use href="#star" /></svg>
+            </div>
+            <div id="gang" aria-hidden="true">
+              <svg class="orbit" viewBox="0 0 700 180">
+                <ellipse cx="350" cy="128" rx="327" ry="43" />
+                <ellipse cx="350" cy="128" rx="344" ry="50" stroke-dasharray="2 9" />
+                <use href="#star" x="34" y="92" width="26" height="26" />
+                <use href="#star" x="646" y="112" width="24" height="24" />
+                <use href="#star" x="488" y="154" width="20" height="20" />
+                <use href="#star" x="199" y="160" width="13" height="13" />
+              </svg>
+              <div><img src="./assets/p6.webp" alt="诀" /></div>
+              <div><img src="./assets/p3.webp" alt="莱万汀" /></div>
+              <div><img src="./assets/p7.webp" alt="庄方宜" /></div>
+              <div><img src="./assets/p2.webp" alt="洛茜" /></div>
+              <div><img src="./assets/p1.webp" alt="祀" /></div>
+              <div><img src="./assets/p5.webp" alt="伊冯" /></div>
+              <div><img src="./assets/p9.webp" alt="管理员" /></div>
+              <div><img src="./assets/p4.webp" alt="汤汤" /></div>
+              <div><img src="./assets/p8.webp" alt="提弗洛斯" /></div>
+            </div>
           </div>
-          <div id="gang" aria-hidden="true">
-            <div><img src="./assets/p3.webp" alt="莱万汀" /></div>
-            <div><img src="./assets/p2.webp" alt="洛茜" /></div>
-            <div><img src="./assets/p1.webp" alt="祀" /></div>
-            <div><img src="./assets/p5.webp" alt="伊冯" /></div>
-            <div><img src="./assets/p4.webp" alt="汤汤" /></div>
-          </div>
-          <div class="modes" id="modes" role="group" aria-label="选择模式">
-            <button data-mode="growth" aria-pressed="true">挑战模式</button>
-            <button data-mode="rogue" aria-pressed="false" class="rogueModeBtn">肉鸽构筑</button>
-            <button data-mode="daily" aria-pressed="false">今日挑战</button>
-            <button data-mode="blitz" aria-pressed="false">极速 120s</button>
-            <button data-mode="classic" aria-pressed="false">经典模式</button>
-          </div>
-          <div id="dailyMeta" class="dailyMeta" hidden></div>
-          <div id="saved" class="soft" hidden></div>
-          <button class="go" id="start">
-            <svg><use href="#play" /></svg>
-            <span id="startText">开始游戏</span>
-          </button>
-          <div class="homeLinks">
-            <button id="fresh" class="soft" hidden>新对局</button>
-            <button id="guide" class="soft">
-              <svg><use href="#help" /></svg>
-              玩法说明
-            </button>
+          <div class="launchPad">
+            <div id="modes" class="modes" role="group" aria-label="选择模式">
+              <button data-mode="growth" aria-pressed="true"><svg><use href="#cup" /></svg>挑战模式</button>
+              <button data-mode="rogue" aria-pressed="false"><svg><use href="#cards" /></svg>零号委托</button>
+              <button data-mode="daily" aria-pressed="false"><svg><use href="#calendar" /></svg>今日挑战</button>
+              <button data-mode="blitz" aria-pressed="false"><svg><use href="#timer" /></svg>极速 120s</button>
+              <button data-mode="classic" aria-pressed="false"><svg><use href="#console" /></svg>经典模式</button>
+            </div>
+            <div id="saved" hidden></div>
+            <div id="dailyMeta" class="dailyMeta"></div>
+            <button class="vgaToggle" role="switch" aria-checked="false" hidden>VGA 复古视效</button>
+            <div class="homeLinks">
+              <button class="go" id="start">
+                <svg><use href="#play" /></svg>
+                <span id="startText">开始游戏</span>
+              </button>
+              <button id="guide"><svg><use href="#help" /></svg>玩法说明</button>
+            </div>
+            <button id="fresh" hidden>开始新对局</button>
           </div>
         </div>
       </section>
       <section id="game" hidden aria-label="游戏">
         <div class="arena">
+          <canvas id="vgaTitle" class="vgaLabel" aria-label="OrbiPom! POP!"></canvas>
           <div id="milestone" hidden>
             <img alt="" />
             <span></span>
@@ -217,7 +241,6 @@
               <span id="rogueGoal" class="rogueGoal"></span>
               <div id="rogueSquad" class="rogueSquad" aria-label="本局小队"></div>
             </div>
-            <div id="rogueBuffs" class="rogueBuffs" hidden></div>
             <button id="deckBtn" class="deckBtn" title="查看已选卡组与词条" aria-label="查看本局卡组">
               <svg><use href="#cards" /></svg>
               <span>卡组</span>
@@ -230,6 +253,8 @@
               aria-label="9 列 8 行棋盘，点击一列投放，或用左右方向键选列、空格投放"
               role="application"
             ></canvas>
+            <div id="cancelCue" role="status" hidden>已取消投放</div>
+            <div id="cardBonus" role="status" hidden></div>
             <div id="combo" aria-live="polite"></div>
           </div>
           <aside>
@@ -249,6 +274,7 @@
                 </button>
                 <div class="preview">
                   <span class="slotHead">下一只</span>
+                  <canvas class="vgaLabel" id="vgaNext" aria-hidden="true"></canvas>
                   <div class="nextWrap" id="nextWrap">
                     <img id="next" alt="下一只山团团" />
                   </div>
@@ -256,6 +282,7 @@
               </div>
               <div class="score">
                 <span>得分</span>
+                <canvas class="vgaLabel" id="vgaScore" aria-hidden="true"></canvas>
                 <b id="score">000</b>
               </div>
               <div class="energy">
@@ -264,6 +291,7 @@
                   能量
                   <b id="power">0 / 7</b>
                 </span>
+                <canvas class="vgaLabel" id="vgaEnergy" aria-hidden="true"></canvas>
                 <div id="meter"></div>
               </div>
             </div>
@@ -316,103 +344,36 @@
         <div class="content">
           <h2 id="heading"></h2>
           <div id="helpPanel" hidden>
-            <div class="example">
-              <img src="./assets/p2.webp" alt="洛茜" />
-              <img src="./assets/p2.webp" alt="洛茜" />
-              <img src="./assets/p2.webp" alt="洛茜" />
+            <div class="example" aria-hidden="true">
+              <img src="./assets/p2.webp" alt="" />
+              <img src="./assets/p2.webp" alt="" />
+              <img src="./assets/p2.webp" alt="" />
             </div>
-            <p>
-              点击一列投放，或左右拖动后松手。横向连成
-              <b>3 只及以上</b>
-              相同山团团即可消除（落点能直接三连时会自动金色高亮提示），竖排不消。
-            </p>
-            <p>
-              棋盘顶部第 8 行为<b>红线预警区</b>：某列堆到第 8 只越过红线时，该列亮起呼吸红光并开启
-              <b>5 秒自救倒计时</b>。5 秒内消除或发动技能回落红线以下即可化险为夷，超时仍超线则结束本局。已满 8 只的列无法继续误投。
-            </p>
-            <p>
-              每消除一只得 1 分，每轮自然消除充 1 点能量。在非经典模式中，打出连击可获<b>阶梯连击加分</b>（2
-              Combo 每组 +2、3 Combo +5、4 Combo +9、5+ Combo +14），并可使用<b>暂存槽（Hold）</b>暂存或互换当前山团团（每回合限用 1 次，快捷键 <code>C</code> 或 <code>Shift</code>）。
-            </p>
-            <dl>
-              <dt>1　换位 · 3 点</dt>
-              <dd>依次点选或直接拖动两只山团团交换；再点已选首格可取消重选，右键或再按 1 退出。</dd>
-              <dt>2　重力反转 · 4 点</dt>
-              <dd>全盘上浮，在顶部消除后落回再检查。</dd>
-              <dt>3　清底行 · 7 点</dt>
-              <dd>移除底行，直接清行只计分、不充能，可用来紧急解救超线列。</dd>
-            </dl>
-            <p>
-              <b>经典模式</b>
-              保持原版 FPGA 8 列布局、固定五种山团团、能量上限 7，不启用暂存槽与连击加分：
-            </p>
-            <div class="milestones classic">
-              <span>
-                <img src="./assets/p3.webp" alt="莱万汀" />
-                <b>莱万汀</b>
-              </span>
-              <span>
-                <img src="./assets/p2.webp" alt="洛茜" />
-                <b>洛茜</b>
-              </span>
-              <span>
-                <img src="./assets/p1.webp" alt="祀" />
-                <b>祀</b>
-              </span>
-              <span>
-                <img src="./assets/p5.webp" alt="伊冯" />
-                <b>伊冯</b>
-              </span>
-              <span>
-                <img src="./assets/p4.webp" alt="汤汤" />
-                <b>汤汤</b>
-              </span>
-            </div>
-            <p>
-              <b>挑战模式</b>
-              升级为 9 列棋盘（含 Hold 暂存与连击加分），随得分依次解锁新伙伴与强化效果：
-            </p>
-            <div class="milestones">
-              <span>
-                <img src="./assets/p6.webp" alt="诀" />
-                <b>诀</b>
-                50 分
-              </span>
-              <span>
-                <img src="./assets/p7.webp" alt="庄方宜" />
-                <b>庄方宜</b>
-                100 分
-              </span>
-              <span>
-                <img src="./assets/p8.webp" alt="提弗洛斯" />
-                <b>提弗洛斯</b>
-                150 分
-              </span>
-              <span>
-                <img src="./assets/p9.webp" alt="管理员" />
-                <b>管理员</b>
-                200 分
-              </span>
-            </div>
-            <p>
-              100 分起能量上限升至 10，且 2 Combo 起额外 +1 能量。150 分起技能消耗降为 3 / 3 /
-              6（换位保持 3 点）。200 分解锁金色百搭<b>管理员</b>（约 8% 概率），可与任意同排相邻山团团凑成三连。250
-              分起出现<b>冰封山团团</b>（约 12%，300 分起升至 18%）：无法换位，参与三连时先碎冰留在原地（再消一次才消失），上下左右相邻格消除也会顺带震碎冰壳；清底行可直接清除。
-            </p>
-            <p>
-              <b>今日挑战</b>：采用挑战模式规则，每天 00:00 更新固定发牌顺序，适合同盘比拼。<br />
-              <b>极速 120s</b>：限时 2 分钟冲分，消除与技能动画 1.4× 提速、开局自带 3 能量且解锁节奏提速（30 / 60 / 90 / 120 分）；打出 2 / 3 / 4+ Combo 分别奖励 <b>+2s / +4s / +6s</b>，消除动画期间不扣时间！<br />
-              <b>肉鸽构筑</b>：开局从 8 位常规伙伴中随机抽取 5 位首发，不自动按分加难度——Hold、连击加分、角色专属应援牌、伙伴增援、管理员、冰封寒潮、技能变异与免死护盾全部通过 <b>45 张构筑卡牌</b> 自由组合！第 3 / 6 / 9 轮为高回报<b>⚡契约抉择</b>，突破 <b>1000 分</b>通关并可领取赐福进入无尽模式！
-            </p>
-            <p class="keys">
-              A / D 或方向键选列，空格或 Enter 投放/确认，C 或 Shift 暂存（Hold），数字 1–3 发动技能。换位时用方向键或 WASD 选格，Esc
-              或右键取消。P 或 Esc 暂停。暂停、结算时按 R 重开。右上角可查看 30 项成就、切换 8 套主题风景，并独立开关《相见欢》BGM 与音效。
-            </p>
-            <p class="origin">源自 Nexys A7-100T FPGA 课程作品（Verilog RTL）</p>
+            <p class="matchRule"><b>横排相同 3 只起消</b>，竖排、斜排不消。</p>
+            <p>点一列投放，也可以左右拖动瞄准，松手投放。拖到上方预览区或棋盘外即可取消。</p>
+            <p id="modeRule"></p>
+            <details>
+              <summary>红线与自救</summary>
+              <p id="rescueRule"></p>
+            </details>
+            <details>
+              <summary id="skillsTitle"></summary>
+              <p id="skillRule"></p>
+              <dl id="skillList"></dl>
+            </details>
+            <details>
+              <summary id="advancedTitle"></summary>
+              <p id="advancedRule"></p>
+            </details>
+            <details>
+              <summary>键盘操作</summary>
+              <p id="keyRule"></p>
+            </details>
             <button class="go" id="done">知道了</button>
           </div>
           <div id="pausePanel" hidden>
             <img class="pet" src="./assets/p1.webp" alt="祀" />
+            <button class="vgaToggle" role="switch" aria-checked="false" hidden>VGA 复古视效</button>
             <button class="go" id="resume">继续游戏</button>
             <button id="pauseHelp" class="minor">玩法说明</button>
             <button id="restart" class="minor">重新开始</button>
@@ -436,7 +397,7 @@
             <div class="tabs tabs6" id="historyTabs" role="tablist" aria-label="按模式筛选战绩">
               <button role="tab" data-tab="all" aria-selected="true">全部</button>
               <button role="tab" data-tab="growth" aria-selected="false">挑战</button>
-              <button role="tab" data-tab="rogue" aria-selected="false">肉鸽</button>
+              <button role="tab" data-tab="rogue" aria-selected="false">零号委托</button>
               <button role="tab" data-tab="daily" aria-selected="false">今日</button>
               <button role="tab" data-tab="blitz" aria-selected="false">极速</button>
               <button role="tab" data-tab="classic" aria-selected="false">经典</button>
@@ -447,23 +408,35 @@
             <button id="historyDone" class="minor">返回</button>
           </div>
           <div id="draftPanel" hidden>
-            <div id="draftBanner" class="draftBanner"></div>
-            <div id="draftCards" class="draftCards"></div>
+            <div class="draftHeader">
+              <div id="draftBanner" class="draftBanner"></div>
+              <button id="draftSettings" aria-label="选牌显示设置" title="选牌显示设置">
+                <svg><use href="#settings" /></svg>
+              </button>
+            </div>
+            <div class="draftBody">
+              <div id="draftCards" class="draftCards" role="group" aria-label="点开查看并预选"></div>
+              <div id="draftDetail" aria-live="polite"></div>
+            </div>
             <div class="draftActions">
-              <button id="rerollBtn" class="minor">🔄 重抽 (2)</button>
-              <button id="draftDeckBtn" class="minor">查看卡组 (0)</button>
+              <button id="rerollBtn" class="minor">重抽</button>
+              <button id="draftDeckBtn" class="minor">查看卡组</button>
+              <button id="confirmCard" disabled>请先选一张牌</button>
             </div>
           </div>
           <div id="deckPanel" hidden>
-            <div id="deckSquad" class="deckSquad"></div>
-            <div id="deckSummary" class="deckSummary"></div>
-            <div id="deckCounters" class="deckCounters" hidden></div>
+            <details id="deckStats">
+              <summary>查看阵容与当前加成</summary>
+              <div id="deckSquad" class="deckSquad"></div>
+              <div id="deckSummary" class="deckSummary"></div>
+              <div id="deckCounters" class="deckCounters" hidden></div>
+            </details>
             <div id="deckList" class="deckList"></div>
             <button id="deckDone" class="minor">返回</button>
           </div>
           <div id="victoryPanel" hidden>
             <div class="victoryCrown">🏆</div>
-            <p class="victorySub">突破 1000 分 · 肉鸽构筑圆满通关！</p>
+            <p class="victorySub">突破 1000 分 · 零号委托圆满通关！</p>
             <b id="victoryScore" class="victoryScore">1000</b>
             <p id="victoryInfo" class="statLine"></p>
             <button class="go" id="goEndless">领取赐福 · 进入无尽模式</button>
@@ -482,14 +455,22 @@
             <button id="achDone" class="minor">返回</button>
           </div>
           <div id="themePanel" hidden>
-            <p class="themeIntro">共 8 套风景主题，自带专属氛围粒子与配色</p>
-            <div id="themeGrid" class="themeGrid"></div>
+            <h3 id="draftStyleTitle">零号委托 · 选牌显示</h3>
+            <div class="draftStyles" role="group" aria-labelledby="draftStyleTitle">
+              <button data-draft-style="single" aria-pressed="true">点开查看</button>
+              <button data-draft-style="all" aria-pressed="false">全部展示</button>
+            </div>
+            <p class="themeIntro" id="draftStyleHint"></p>
+            <details id="themePicker">
+              <summary><svg><use href="#scene" /></svg>主题背景 <span id="themeName"></span></summary>
+              <div id="themeGrid" class="themeGrid"></div>
+            </details>
             <button id="themeDone" class="minor">完成</button>
           </div>
           <div id="freshPanel" hidden>
             <p>开始新对局会替换上次的进度。</p>
             <button class="minor" id="newGrowth">开始挑战模式</button>
-            <button class="minor" id="newRogue">开始肉鸽构筑</button>
+            <button class="minor" id="newRogue">开始零号委托</button>
             <button class="minor" id="newDaily">开始今日挑战</button>
             <button class="minor" id="newBlitz">开始极速 120s</button>
             <button class="minor" id="newClassic">开始经典模式</button>
@@ -511,6 +492,7 @@
     <script src="./src/game.js"></script>
     <script src="./src/achievements.js"></script>
     <script src="./src/audio.js"></script>
+    <script src="./src/vga.js"></script>
     <script src="./src/app.js"></script>
   </body>
 </html>

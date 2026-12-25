@@ -1,7 +1,7 @@
 'use strict';
 // Cache only this game's resources, even on a shared github.io origin.
 const prefix = 'orbipom:' + self.registration.scope + ':';
-const cacheName = prefix + '10';
+const cacheName = prefix + '11';
 const files = [
   './index.html',
   './style.css',
@@ -10,6 +10,8 @@ const files = [
   './src/game.js',
   './src/achievements.js',
   './src/app.js',
+  './src/vga.js',
+  './assets/vga.png',
   './src/audio.js',
   './vendor/qrcode.min.js',
   './assets/icon-192.png',

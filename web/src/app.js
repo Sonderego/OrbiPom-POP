@@ -22,7 +22,7 @@ const modeName = (m, daily = '') =>
   m === 'classic'
     ? '经典模式'
     : m === 'rogue'
-      ? '肉鸽构筑'
+      ? '零号委托'
       : m === 'blitz'
         ? '极速 120s'
         : m === 'daily'
@@ -34,7 +34,7 @@ const shortModeLabel = (m) =>
   m === 'classic'
     ? '经典最高'
     : m === 'rogue'
-      ? '肉鸽最高'
+      ? '零号委托最高'
       : m === 'blitz'
         ? '极速最高'
         : m === 'daily'
@@ -114,7 +114,9 @@ let achToastTimer = 0;
 
 const savedMode = read('mode', 'growth');
 let selected = ALL_MODES.includes(savedMode) ? savedMode : 'growth';
-const savedBg = read('bg', 'christmas');
+const savedBg = read('bg', 'sky');
+let vgaEnabled = read('vga', '0') === '1';
+let showAllCards = read('draftStyle', 'single') === 'all';
 let bgIndex = Math.max(
   0,
   backgrounds.findIndex((b) => b.id === savedBg),
@@ -305,7 +307,7 @@ function renderModeBestBar() {
   bar.replaceChildren();
   for (const [m, label] of [
     ['growth', '挑战'],
-    ['rogue', '肉鸽'],
+    ['rogue', '零号委托'],
     ['daily', '今日'],
     ['blitz', '极速'],
     ['classic', '经典'],
@@ -386,21 +388,99 @@ function formatBlitzClock(ms) {
   const s = String(totalSec % 60).padStart(2, '0');
   return m + ':' + s;
 }
+const modeIntro = {
+  growth: '9 列棋盘，5 种伙伴开局。每消一只得 1 分，每波横消充 1 能量。50 分解锁第一位新伙伴。',
+  daily: '每天北京时间零点换一副牌。今天所有人的出场顺序相同。',
+  blitz: '120 秒内尽量多拿分，开局有 3 能量。连消 2、3、4 波以上分别加 2、4、6 秒，最多存 120 秒。',
+  classic: '沿用 Nexys A7 的 8 列棋盘、5 种伙伴。每只 1 分，能量上限 7，没有暂存和连击加分。',
+  rogue: '随机 5 位伙伴开局。20 分首次选牌，点牌预选，再确认加入。达到 1000 分即可通关。',
+};
 function updateDailyMeta() {
-  const el = $('dailyMeta');
-  const show =
-    g &&
-    g.phase === 'menu' &&
-    !checkpoint &&
-    (selected === 'daily' || selected === 'blitz' || selected === 'rogue');
-  el.hidden = !show;
-  if (!show) return;
-  el.textContent =
-    selected === 'daily'
-      ? formatDailyCountdown()
-      : selected === 'rogue'
-        ? '随机 5 伙伴开局 · 45 张构筑卡牌 · 1000 分通关解锁无尽'
-        : '限时 120 秒 · 1.4× 加速 · 2/3/4+ 连击奖励 +2s/+4s/+6s';
+  const mode = activeMode();
+  $('dailyMeta').hidden = mode === 'classic';
+  $('dailyMeta').textContent = {
+    growth: '横排 3 只起消 · 竖排不消 · 得分解锁新伙伴',
+    daily: formatDailyCountdown(),
+    blitz: '120 秒冲分 · 连击加时 · 开局 3 能量',
+    rogue: '20 分首次选牌 · 1000 分通关解锁无尽',
+    classic: '',
+  }[mode];
+}
+function isVga() {
+  return vgaEnabled && g.mode === 'classic' && g.phase !== 'menu';
+}
+function syncVga() {
+  const classic = activeMode() === 'classic';
+  for (const button of document.querySelectorAll('.vgaToggle')) {
+    button.hidden = !classic;
+    button.setAttribute('aria-checked', String(vgaEnabled));
+  }
+  const active = isVga();
+  $('game').classList.toggle('vga', active);
+  document.body.classList.toggle('retro', active);
+  if (active) OrbiVga.sync(g);
+}
+for (const button of document.querySelectorAll('.vgaToggle')) {
+  button.onclick = () => {
+    vgaEnabled = !vgaEnabled;
+    save('vga', Number(vgaEnabled));
+    syncVga();
+    if (g.phase !== 'menu') draw();
+  };
+}
+function renderHelp() {
+  const mode = activeMode();
+  const saved = g.phase === 'menu' ? checkpoint : null;
+  const cfg = g.phase !== 'menu' ? g.settings
+    : saved?.rogue ? OrbiRogue.buildModifiers(saved.rogue) : rules(mode, saved?.points || 0);
+  const rogue = mode === 'rogue';
+  const classic = mode === 'classic';
+  for (const section of $('helpPanel').querySelectorAll('details')) section.open = false;
+  $('modeRule').textContent = modeIntro[mode];
+  const seconds = cfg.overflowLimitMs / 1000;
+  $('rescueRule').textContent =
+    '同列堆到第 8 只就会超线。你有 ' + seconds + ' 秒让所有列降到 7 只以下。' +
+    '满列不能再投，试着从旁边凑横排。换位选格和动画期间红线计时冻结，取消换位后继续。' +
+    (mode === 'blitz' ? '选格时极速总时钟照常走。' : '');
+  $('skillsTitle').textContent = cfg.hold ? '暂存与技能' : '能量与技能';
+  $('skillRule').textContent =
+    (cfg.hold ? '每次投放前可暂存或交换手牌 ' + cfg.holdLimit + ' 次。' : '') +
+    (cfg.disabledSkills.every(Boolean) ? '极简大师已禁用全部技能。' :
+      '横消可充能，当前上限 ' + cfg.cap + ' 点。');
+  const list = $('skillList');
+  list.replaceChildren();
+  const skillsInfo = [
+    ['换位', '依次点选两只或将一只拖到另一只上。再按换位取消。'],
+    ['重力反转', '全盘上浮，在顶部消除，落回后再检查一次。'],
+    ['清底行', '直接移除最下面' + ((cfg.rogue || cfg).clearRowsCount === 2 ? '两行' : '一行') + '，只计分，不提供基础充能。'],
+  ];
+  skillsInfo.forEach(([name, desc], i) => {
+    if (cfg.disabledSkills[i]) return;
+    const dt = document.createElement('dt');
+    dt.textContent = name + ' · ' + cfg.costs[i] + ' 能量';
+    const dd = document.createElement('dd');
+    dd.textContent = desc;
+    list.append(dt, dd);
+  });
+  list.hidden = !list.childElementCount;
+  $('advancedTitle').textContent = classic ? '经典规则与 VGA 视效' : rogue ? '构筑、契约与无尽' : '连击、解锁与冰封';
+  if (classic) {
+    $('advancedRule').textContent = '本模式源自 Nexys A7-100T FPGA 课程作品。可在首页或暂停菜单打开 VGA 复古视效，给棋盘加上扫描线和像素边框。';
+  } else if (rogue) {
+    $('advancedRule').textContent = '点另一张可改选。重抽会清除预选，查看卡组不会。第 3、6、9 轮是契约轮，注意卡面代价。暂存、连击奖励、百搭和冰封都由卡牌决定。通关后可结算，或领取赐福继续无尽模式。';
+  } else {
+    const [a, b, c, d] = cfg.milestones;
+    $('advancedRule').textContent =
+      '补位后再次消除算连击，第 2、3、4 波每组多得 2、5、9 分。' +
+      a + ' 分解锁诀，' + b + ' 分解锁庄方宜，能量上限升到 10，连击额外充能。' +
+      c + ' 分解锁提弗洛斯，技能消耗降至 3 / 3 / 6。' +
+      d + ' 分解锁百搭管理员。' + cfg.iceStart + ' 分起出现冰封团团，' +
+      '不能换位，参与横消时先碎冰。消除上下左右的邻居也可破冰。';
+  }
+  $('keyRule').textContent = '← → 或 A / D 选列，空格或回车投放。' +
+    (cfg.hold ? 'C 或 Shift 暂存。' : '') +
+    (cfg.disabledSkills.every(Boolean) ? '' : '1–3 使用技能。换位时用方向键选格，空格确认，Esc 取消。') +
+    'P 暂停，暂停时按 R 重开。';
 }
 function menuState() {
   $('saved').hidden = $('fresh').hidden = !checkpoint;
@@ -410,7 +490,7 @@ function menuState() {
     : selected === 'daily'
       ? '开始今日挑战'
       : selected === 'rogue'
-        ? '开始肉鸽构筑'
+        ? '开始零号委托'
         : selected === 'blitz'
           ? '开始极速 120s'
           : '开始游戏';
@@ -431,6 +511,7 @@ function menuState() {
     .querySelectorAll('[data-mode]')
     .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.mode === selected)));
   updateDailyMeta();
+  syncVga();
 }
 let g,
   dialogType = '',
@@ -438,12 +519,14 @@ let g,
   particles = [],
   spring = [],
   fly = [],
+  bonusUntil = 0,
   comboTimer = 0,
   toastTimer = 0;
 let time = 0,
   previous = 0,
   waiting = false,
   drag = null,
+  dropGesture = null,
   swapDrag = null,
   shake = null,
   bufferedDropUntil = 0;
@@ -529,7 +612,8 @@ function renderThemeGrid() {
 function applyBg(notify = false) {
   const current = backgrounds[bgIndex];
   document.body.dataset.bg = current.id;
-  const label = '选择主题背景（当前：' + current.name + '）';
+  $('themeName').textContent = current.name;
+  const label = '游戏设置（当前背景：' + current.name + '）';
   $('bgBtn').setAttribute('aria-label', label);
   $('bgBtn').title = label;
   renderThemeGrid();
@@ -586,7 +670,10 @@ function syncRogueBar() {
   const m = g.settings.rogue;
   const goalEl = $('rogueGoal');
   const nextContract = OrbiRogue.isContractRound(r.draftCount);
-  if (!r.won && r.nextDraftAt >= OrbiRogue.ROGUE_WIN_SCORE) {
+  if (r.nextDraftAt === Number.MAX_SAFE_INTEGER) {
+    goalEl.textContent = '无尽 · 卡池已集齐';
+    goalEl.classList.remove('contract-next');
+  } else if (!r.won && r.nextDraftAt >= OrbiRogue.ROGUE_WIN_SCORE) {
     const left = Math.max(0, OrbiRogue.ROGUE_WIN_SCORE - g.points);
     goalEl.textContent = '🏆 距通关还差 ' + left + ' 分';
     goalEl.classList.remove('contract-next');
@@ -611,7 +698,7 @@ function syncRogueBar() {
       const img = document.createElement('img');
       img.src = pets[p].src;
       img.alt = petNames[p];
-      img.title = petNames[p] + (m.spotlightPet === p ? '（焦点 +2分）' : '');
+      img.title = petNames[p] + (m.spotlightPet === p ? '（焦点 +3分）' : '');
       if (m.spotlightPet === p) img.classList.add('spot');
       squadEl.append(img);
     }
@@ -622,26 +709,6 @@ function syncRogueBar() {
       img.title = '金色百搭 · 管理员';
       img.classList.add('wild-pet');
       squadEl.append(img);
-    }
-  }
-  const buffsEl = $('rogueBuffs');
-  const chips = [];
-  if (r.shield > 0) chips.push('🛡️ 护盾');
-  if (r.freeSkill) chips.push('🔗 免费技能');
-  else if (r.nextSkillDiscount > 0) chips.push('🖌 下次-1⚡');
-  if (m.pet3) chips.push('🔥 熔火 ' + r.molten + '/4');
-  if (m.pet7 && r.swords > 0) chips.push('⚡ 青霆 ' + r.swords + '/9');
-  if (m.freeChain && !r.freeSkill && r.comboChainCount > 0)
-    chips.push('🔗 ' + r.comboChainCount + '/3');
-  buffsEl.hidden = !chips.length;
-  const buffKey = chips.join('|');
-  if (buffsEl.dataset.key !== buffKey) {
-    buffsEl.dataset.key = buffKey;
-    buffsEl.replaceChildren();
-    for (const txt of chips) {
-      const sp = document.createElement('span');
-      sp.textContent = txt;
-      buffsEl.append(sp);
     }
   }
   $('deckCount').textContent = String(r.cards.length);
@@ -659,20 +726,103 @@ function cardArtNode(card) {
   }
   return art;
 }
+let pendingCard = null;
+let draftOffer = null;
+function renderDraftSetting() {
+  for (const button of document.querySelectorAll('[data-draft-style]')) {
+    button.setAttribute('aria-pressed', String((button.dataset.draftStyle === 'all') === showAllCards));
+  }
+  $('draftStyleHint').textContent = showAllCards
+    ? '同时显示所有候选牌的效果和代价。空间不足时，本轮自动改为点开查看。'
+    : '点一张牌查看效果和代价，再点可收起。两种方式都需要单独确认。';
+}
+for (const button of document.querySelectorAll('[data-draft-style]')) {
+  button.onclick = () => {
+    showAllCards = button.dataset.draftStyle === 'all';
+    save('draftStyle', button.dataset.draftStyle);
+    renderDraftSetting();
+  };
+}
+function fillCardDetail(container, id) {
+  const card = OrbiRogue.getCard(id);
+  const changes = OrbiRogue.previewChanges(g.rogue, id);
+  for (const [kind, line] of [
+    ['draftBenefit', card.benefit],
+    ['draftCost', card.cost && '代价 · ' + card.cost],
+    ['draftChange', changes.join(' · ')],
+  ]) {
+    if (!line) continue;
+    const item = document.createElement('div');
+    item.className = kind;
+    item.textContent = line;
+    container.append(item);
+  }
+}
+function fitDraft() {
+  if (dialogType !== 'draft' || !modal.open) return;
+  const panel = $('draftPanel');
+  const list = $('draftCards');
+  const banner = $('draftBanner');
+  // Measure this specific offer after layout, including wrapped costs and the fixed action bar.
+  panel.classList.toggle('showAll', showAllCards);
+  banner.textContent = banner.dataset.round + (showAllCards ? ' · 预选后确认' : ' · 点开查看，确认后生效');
+  const fits =
+    showAllCards &&
+    list.scrollHeight <= list.clientHeight + 1 &&
+    list.scrollWidth <= list.clientWidth + 1;
+  if (showAllCards && !fits) {
+    panel.classList.remove('showAll');
+    banner.textContent = banner.dataset.round + ' · 空间不足，点开查看';
+  }
+  for (const button of list.children) {
+    if (fits) {
+      button.removeAttribute('aria-controls');
+      button.removeAttribute('aria-expanded');
+    } else {
+      button.setAttribute('aria-controls', 'draftDetail');
+      button.setAttribute('aria-expanded', String(button.dataset.card === pendingCard));
+    }
+  }
+}
+window.addEventListener('resize', fitDraft);
+function previewCard(id) {
+  pendingCard = id;
+  for (const button of $('draftCards').children) {
+    button.setAttribute('aria-pressed', String(button.dataset.card === id));
+    if (button.hasAttribute('aria-controls')) {
+      button.setAttribute('aria-expanded', String(button.dataset.card === id));
+    }
+  }
+  const detail = $('draftDetail');
+  detail.replaceChildren();
+  if (id) {
+    fillCardDetail(detail, id);
+    detail.scrollTop = 0;
+  }
+  const confirm = $('confirmCard');
+  confirm.disabled = !id;
+  confirm.textContent = id ? '确认选择 · ' + OrbiRogue.getCard(id).name : '请先选一张牌';
+}
+$('confirmCard').onclick = () => {
+  if (dialogType !== 'draft' || !pendingCard || draftOffer !== g.rogue?.offer) return;
+  awaken();
+  const id = pendingCard;
+  previewCard(null);
+  g.chooseCard(id);
+};
 function renderDraft(meta = null) {
   if (!g.rogue || !g.rogue.offer) return;
   const r = g.rogue;
   const round = meta?.round || r.draftCount + 1;
   const isContract = !!r.offerIsContract;
-  const isBlessing = !!meta?.blessing;
+  if (draftOffer !== r.offer) {
+    draftOffer = r.offer;
+    pendingCard = null;
+  }
   const banner = $('draftBanner');
-  banner.className = 'draftBanner' + (isContract ? ' contract' : isBlessing ? ' blessing' : '');
-  banner.textContent = isBlessing
-    ? '🏆 无尽赐福 · 挑一张强力卡牌开启无尽冲分！'
-    : isContract
-      ? '⚡ 第 ' + round + ' 轮 · 契约抉择！接受棋盘挑战，换取流派核心红利'
-      : '✨ 第 ' + round + ' 轮构筑 · 从下方选择 1 张卡牌加入本局卡组';
-
+  const blessing = meta?.blessing || r.blessing;
+  banner.className = 'draftBanner' + (isContract ? ' contract' : blessing ? ' blessing' : '');
+  banner.dataset.round = blessing ? '无尽赐福' : '第 ' + round + ' 轮';
   const boxEl = $('draftCards');
   boxEl.replaceChildren();
   const rarityLabel = { common: '普通', rare: '稀有', legendary: '传说' };
@@ -681,6 +831,7 @@ function renderDraft(meta = null) {
     if (!card) continue;
     const owned = OrbiRogue.cardCount(r.cards, id);
     const btn = document.createElement('button');
+    btn.dataset.card = id;
     btn.className =
       'draftCard rarity-' + card.rarity + (card.contract ? ' is-contract' : '');
     const head = document.createElement('div');
@@ -701,7 +852,7 @@ function renderDraft(meta = null) {
       cTag.textContent = '⚡ 契约';
       tags.append(cTag);
     }
-    if (card.pet && !card.invitePet) {
+    if (card.cat === 'pet') {
       const pTag = document.createElement('span');
       pTag.className = 'draftTag';
       pTag.textContent = '专属应援';
@@ -710,32 +861,20 @@ function renderDraft(meta = null) {
     titleBox.append(name, tags);
     head.append(cardArtNode(card), titleBox);
 
-    const ben = document.createElement('div');
-    ben.className = 'draftBenefit';
-    ben.textContent = '＋ ' + card.benefit;
-
-    btn.append(head, ben);
-    if (card.cost) {
-      const cst = document.createElement('div');
-      cst.className = 'draftCost';
-      cst.textContent = '⚠ 代价：' + card.cost;
-      btn.append(cst);
-    } else {
-      const ok = document.createElement('div');
-      ok.className = 'draftNoCost';
-      ok.textContent = '✓ 无负面代价';
-      btn.append(ok);
-    }
+    btn.append(head);
+    if (showAllCards) fillCardDetail(btn, id);
     btn.onclick = () => {
       awaken();
-      g.chooseCard(id);
+      sound('tap');
+      previewCard(pendingCard === id ? null : id);
     };
     boxEl.append(btn);
   }
+  previewCard(pendingCard);
   const rerollBtn = $('rerollBtn');
-  rerollBtn.textContent = '🔄 重抽（剩 ' + r.rerolls + ' 次）';
+  rerollBtn.textContent = '重抽 (' + r.rerolls + ')';
   rerollBtn.disabled = r.rerolls <= 0;
-  $('draftDeckBtn').textContent = '查看当前卡组 (' + r.cards.length + ')';
+  $('draftDeckBtn').textContent = '卡组 (' + r.cards.length + ')';
 }
 function renderDeck() {
   if (!g.rogue) return;
@@ -776,13 +915,16 @@ function renderDeck() {
 
   const counters = $('deckCounters');
   counters.replaceChildren();
+  $('deckStats').open = false;
   const cList = [];
+  if (m.freeChain && !r.freeSkill) cList.push('连携 ' + r.comboChainCount + '/3');
+  if (m.spotlightPet) cList.push('焦点 · ' + petNames[m.spotlightPet]);
   if (r.shield > 0) cList.push('🛡️ 应急护盾就绪');
   if (r.freeSkill) cList.push('🔗 下次技能免费');
   if (r.nextSkillDiscount > 0) cList.push('🖌 下次技能 -1⚡');
   if (m.pet3) cList.push('🔥 熔火 ' + r.molten + '/4');
   if (m.pet7) cList.push('⚡ 青霆剑 ' + r.swords + '/9');
-  if (m.pet2) cList.push('🐺 洛茜计数 ' + r.rossiCount + '/6');
+  if (m.pet2) cList.push('🐺 洛茜计数 ' + r.rossiCount + '/3');
   if (m.thermalRec) cList.push('♨️ 热能上限 +' + r.thermalCapGain + '/4');
   if (m.skillTempo) cList.push('🎵 节拍上限 +' + r.tempoCapGain + '/3');
   if (r.tornadoTriggered > 0) cList.push('🌀 水龙卷已卷走 ' + r.tornadoTriggered + ' 只');
@@ -806,7 +948,9 @@ function renderDeck() {
   for (const [id, count] of seen.entries()) {
     const card = OrbiRogue.getCard(id);
     if (!card) continue;
-    const row = document.createElement('div');
+    const row = document.createElement('details');
+    row.setAttribute('name', 'deck-card');
+    const summary = document.createElement('summary');
     row.className = 'deckItem rarity-' + card.rarity;
     const meta = document.createElement('div');
     meta.className = 'meta';
@@ -814,14 +958,15 @@ function renderDeck() {
     title.textContent = card.name + (count > 1 ? ' ×' + count : '');
     const p = document.createElement('p');
     p.textContent = card.benefit;
-    meta.append(title, p);
+    summary.append(cardArtNode(card), title);
+    meta.append(p);
     if (card.cost) {
       const c = document.createElement('p');
       c.className = 'costNote';
       c.textContent = '代价：' + card.cost;
       meta.append(c);
     }
-    row.append(cardArtNode(card), meta);
+    row.append(summary, meta);
     list.append(row);
   }
 }
@@ -857,6 +1002,7 @@ function sync() {
     );
     resize();
   }
+  $('well').classList.toggle('frozenTimer', g.overflowFrozen);
   $('well').classList.toggle('danger', g.phase !== 'menu' && g.phase !== 'over' && g.overflowing);
 
   // Hold slot UI
@@ -898,6 +1044,7 @@ function sync() {
     }
   }
   if (g.phase === 'menu') menuState();
+  else syncVga();
   $('power').textContent = g.energy + ' / ' + cap;
   $('score').classList.toggle('long', g.points >= 10000);
   $('meter').classList.toggle('mega', cap > 10);
@@ -925,6 +1072,9 @@ function sync() {
   }
   hint();
 }
+function rescueTime(ms) {
+  return (Math.ceil(ms / 100) / 10).toFixed(1);
+}
 function hint() {
   const full = g.phase === 'aim' && !!g.board[g.col];
   const allowFrozenSwap = !!g.settings.rogue?.swapFrozenAllowed;
@@ -932,7 +1082,7 @@ function hint() {
   const preview = g.phase === 'aim' && !full ? g.previewDrop(g.col) : null;
   const willOverLine = !!(preview && preview.overLine && !preview.matches.length);
   const willMatch = !!(preview && preview.matches.length);
-  const overSec = g.overflowing ? (g.overflowRemaining / 1000).toFixed(1) : '';
+  const overSec = g.overflowing ? rescueTime(g.overflowRemaining) : '';
   const urgentTime = g.settings.timed && g.timeLeftMs <= 10000;
   let msg = g.up
     ? '重力反转 · 正在上浮'
@@ -943,13 +1093,15 @@ function hint() {
           ? '换位 · 点选或拖动两只山团团交换'
           : '换位 · 选择第二只（再点已选格可取消）'
       : g.overflowing
-        ? full
-          ? '红线警报 ' + overSec + 's！该列已满，请换列消除或发动技能自救'
-          : '红线警报！请在 ' + overSec + ' 秒内消除或使用技能退出红线'
+        ? g.overflowFrozen
+          ? '红线计时已冻结 · 等待消除结算'
+          : full
+            ? '红线警报 ' + overSec + 's！该列已满，请换列消除或发动技能自救'
+            : '红线警报！请在 ' + overSec + ' 秒内消除或使用技能退出红线'
         : full
           ? '该列已满 8 只（已开启防误触保护）· 请移至其他列'
           : willOverLine
-            ? '注意：落入此列将越过红线并开启 5 秒倒计时！'
+            ? '落入此列将开启 ' + g.overflowLimit / 1000 + ' 秒红线倒计时'
             : willMatch
               ? '✨ 落入此列可立即触发横向消除！'
               : urgentTime
@@ -960,12 +1112,19 @@ function hint() {
                     ? '❄ 冰封山团团 · 无法换位，参与三连先碎冰留原地，相邻消除也可破冰'
                     : touch()
                       ? g.settings.hold
-                        ? '轻点投放 · 点「暂存」换手牌 · 拖动选列后松手'
-                        : '轻点投放 · 拖动选列后松手投放'
+                        ? '拖动选列，松手投放 · 上滑出格或拖出边缘取消'
+                        : '轻点投放 · 拖出棋盘取消'
                       : g.settings.hold
                         ? '← → 选列　空格/回车投放　C/Shift 暂存　1/2/3 技能　P 暂停'
                         : '← → 选列　空格/回车投放　1 / 2 / 3 技能　P 暂停';
-  if (g.phase === 'pick' && !frozenCursor && !touch()) msg += '　WASD 移动，空格确认，右键取消';
+  if (g.phase === 'aim' && !g.drops && !g.overflowing && !willMatch && !willOverLine && !full) {
+    msg = touch() ? '点列投放 · 横排 3 只起消，竖排不消' : '横排 3 只起消，竖排不消　← → 选列，空格投放';
+  }
+  if (g.phase === 'pick' && g.overflowing) {
+    msg = '红线已冻结 · ' + (frozenCursor ? '冰封团团无法换位' : g.picked < 0 ? '选择第一只' : '选择第二只');
+  } else if (g.phase === 'pick' && !frozenCursor && !touch()) {
+    msg += '　WASD 移动，空格确认，右键取消';
+  }
   if (msg !== $('hint').textContent) $('hint').textContent = msg;
   $('hint').classList.toggle('warning', full || frozenCursor || g.overflowing || willOverLine || urgentTime);
 }
@@ -974,18 +1133,20 @@ function event(name, val) {
   if (['menu', 'start', 'resume'].includes(name)) {
     initial = modeBest(g.mode);
     recordNotified = false;
-    drag = null;
-    swapDrag = null;
+    resetDrag();
     bufferedDropUntil = 0;
     shake = null;
     particles = [];
     spring = [];
     fly = [];
+    $('cardBonus').hidden = true;
     comboTimer = 0;
     $('combo').classList.remove('pop');
     $('toast').hidden = true;
     $('blitzDelta').hidden = true;
     if (name !== 'menu') sound('start');
+  } else if (name === 'state' && g.overflowFrozen && g.overflowActive) {
+    $('toast').hidden = true;
   } else if (name === 'state' && g.phase === 'aim') {
     if (g.drops || g.holdsUsed) saveCheckpoint();
     if (bufferedDropUntil > time) {
@@ -1054,7 +1215,7 @@ function event(name, val) {
     bufferedDropUntil = 0;
     sound('danger');
     triggerShake(6, 220);
-    toast('⚠ 越过红线！5 秒内消除或使用技能自救', 0, 1800);
+    toast('越过红线！' + g.overflowLimit / 1000 + ' 秒内消除或使用技能自救', 0, 1250);
   } else if (name === 'warn') {
     sound('warn', val);
   } else if (name === 'safe') {
@@ -1096,7 +1257,15 @@ function event(name, val) {
     sound('cardPick');
     checkAchievements('cardPicked', val);
     saveCheckpoint();
-    if (g.phase === 'aim' && modal.open && dialogType === 'draft') hideAll();
+    if (g.phase === 'aim' && dialogType === 'draft') {
+      hideAll();
+      const card = OrbiRogue.getCard(val);
+      const detail = val === 'spotlight' ? ' · ' + petNames[g.rogue.spotlight] : '';
+      toast('已加入 · ' + card.name + detail, card.pet, 1550);
+    } else if (g.phase === 'draft') {
+      $('draftBanner').dataset.round = '继续选牌 · 第 ' + (g.rogue.draftCount + 1) + ' 轮';
+      fitDraft();
+    }
   } else if (name === 'reroll') {
     sound('tap');
     saveCheckpoint();
@@ -1125,10 +1294,16 @@ function event(name, val) {
       text: '🌀 +1',
       isTime: true,
     });
+  } else if (name === 'cardBonus') {
+    const extra = val.extra === 0 ? '' : '卡牌 ' + (val.extra > 0 ? '+' : '') + val.extra + ' 分';
+    const gain = val.energy > 0 ? '本波 +' + val.energy + ' 能量' : '';
+    $('cardBonus').textContent = [extra, gain].filter(Boolean).join('  ·  ');
+    $('cardBonus').hidden = false;
+    bonusUntil = time + 1550;
   } else if (name === 'rogueProc' && val) {
     fly.push({
       x: g.cols / 2,
-      y: 2.4,
+      y: 3.4 + (fly.filter((p) => p.isProc).length % 4) * 0.5,
       t: time,
       text: val.text,
       isProc: true,
@@ -1186,11 +1361,10 @@ function event(name, val) {
 }
 g = new OrbiGame(event);
 function showDialog(which, meta = null) {
-  drag = null;
-  swapDrag = null;
+  resetDrag();
   bufferedDropUntil = 0;
   if (!modal.open) backTo = '';
-  else if (which !== dialogType) backTo = dialogType;
+  else if (which !== dialogType) backTo = ['draft', 'victory', 'over'].includes(which) ? '' : dialogType;
   dialogType = which;
   copyEpoch++;
   clearTimeout(copyTimer);
@@ -1199,8 +1373,13 @@ function showDialog(which, meta = null) {
     if (!backTo) historyTab = activeMode();
     showRecords();
   }
+  if (which === 'help') renderHelp();
   if (which === 'ach') renderAchievements();
-  if (which === 'theme') renderThemeGrid();
+  if (which === 'theme') {
+    renderDraftSetting();
+    $('themePicker').open = false;
+    renderThemeGrid();
+  }
   if (which === 'draft') renderDraft(meta);
   if (which === 'deck') renderDeck();
   if (which === 'victory') renderVictory();
@@ -1214,16 +1393,16 @@ function showDialog(which, meta = null) {
   $('heading').textContent = {
     history: '本机战绩',
     ach: '成就图鉴',
-    theme: '选择主题背景',
-    draft: g.rogue?.offerIsContract ? '⚡ 契约抉择' : '选择构筑卡牌',
-    deck: '本局卡组与词条',
-    victory: '肉鸽通关！',
+    theme: '游戏设置',
+    draft: g.rogue?.offerIsContract ? '零号委托 · 契约' : '零号委托 · 选牌',
+    deck: '零号委托 · 卡组',
+    victory: '零号委托通关！',
     fresh: '开始新对局？',
-    help: '玩法说明',
+    help: modeName(activeMode()) + ' · 玩法',
     share: '分享游戏',
     over:
       g.endReason === 'victory'
-        ? '🏆 肉鸽通关！'
+        ? '🏆 零号委托通关！'
         : g.points > initial
           ? '刷新纪录！'
           : '本局结束',
@@ -1278,11 +1457,13 @@ function showDialog(which, meta = null) {
     $('copy').textContent = g.phase === 'over' ? '复制成绩和链接' : '复制链接';
   }
   if (!modal.open) modal.showModal();
+  if (which === 'draft') fitDraft();
   modal.scrollTop = 0;
   const focusTarget = {
     history: 'historyDone',
     ach: 'achDone',
     theme: 'themeDone',
+    draft: 'draftSettings',
     deck: 'deckDone',
     victory: 'goEndless',
     fresh: 'cancelNew',
@@ -1291,6 +1472,12 @@ function showDialog(which, meta = null) {
     share: 'copy',
     over: 'again',
   }[which];
+  if (which === 'draft') {
+    const list = $('draftCards');
+    const selectedCard = list.querySelector('[aria-pressed="true"]');
+    if (selectedCard) selectedCard.scrollIntoView({ block: 'nearest' });
+    else list.scrollTop = 0;
+  }
   if (focusTarget) $(focusTarget).focus({ preventScroll: true });
 }
 function hideAll() {
@@ -1434,7 +1621,7 @@ $('newDaily').onclick = () => start('daily');
 $('newBlitz').onclick = () => start('blitz');
 $('newClassic').onclick = () => start('classic');
 $('card').onclick = exportCard;
-$('bgBtn').onclick = () => {
+$('draftSettings').onclick = $('bgBtn').onclick = () => {
   awaken();
   sound('tap');
   showDialog('theme');
@@ -1517,13 +1704,21 @@ $('native').onclick = async () => {
     if (e.name !== 'AbortError') $('shareLine').textContent = '请复制链接或保存二维码';
   }
 };
-skills.forEach((b) => (b.onclick = () => act(+b.dataset.skill)));
-for (const [i, b] of [...$('gang').children].entries())
+// Touch browsers may delay or suppress click immediately after a drag.
+// Enter pick on press; only keyboard/assistive clicks should activate it again.
+skills[0].onpointerdown = (e) => {
+  if (e.isPrimary && e.button === 0 && !modal.open) act(1);
+};
+skills[0].onclick = (e) => {
+  if (e.detail === 0 || !window.PointerEvent) act(1);
+};
+for (const button of skills.slice(1)) button.onclick = () => act(+button.dataset.skill);
+for (const [i, b] of document.querySelectorAll('#gang div').entries())
   b.onclick = () => {
     awaken();
     sound('pop', (i % 4) + 1);
     if (!reduced.matches)
-      b.animate(
+      b.querySelector('img').animate(
         [
           { transform: 'scale(1.14,.82)' },
           { transform: 'translateY(-28%) scale(.9,1.14)' },
@@ -1644,7 +1839,8 @@ function pointerCell(e) {
   const c = Math.max(0, Math.min(g.cols - 1, Math.floor(((e.clientX - r.left) * g.cols) / r.width)));
   const rawRow = Math.floor(((e.clientY - r.top) * (ROWS + 1)) / r.height) - 1;
   const row = Math.max(0, Math.min(ROWS - 1, rawRow));
-  return { c, row, inGrid: rawRow >= 0 && rawRow < ROWS, idx: g.cols * row + c };
+  const inBoard = e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom;
+  return { c, row, inBoard, inGrid: inBoard && rawRow >= 0 && rawRow < ROWS, idx: g.cols * row + c };
 }
 function aim(e) {
   const { c, idx } = pointerCell(e);
@@ -1655,17 +1851,36 @@ function aim(e) {
 document.addEventListener('contextmenu', (e) => {
   if (!modal.open && g.phase === 'pick') {
     e.preventDefault();
-    drag = null;
-    swapDrag = null;
+    resetDrag();
     act(1);
   } else if (e.target === board) e.preventDefault();
 });
+function resetDrag() {
+  drag = swapDrag = dropGesture = null;
+  $('cancelCue').hidden = true;
+}
+// Entering the preview strip from the grid cancels even if the finger drifts back.
+// A tap starting on the preview itself remains a normal tap.
+function cancelDrop(e) {
+  if (!dropGesture) return false;
+  const gesture = dropGesture;
+  const { inGrid, inBoard } = pointerCell(e);
+  if (!inBoard || (!inGrid && (gesture.inGrid || e.clientY < gesture.y - 10))) {
+    gesture.cancelled = true;
+    $('cancelCue').hidden = false;
+  }
+  if (inGrid) gesture.inGrid = true;
+  return gesture.cancelled;
+}
 board.onpointerdown = (e) => {
-  if (!e.isPrimary || e.button !== 0 || !['aim', 'pick'].includes(g.phase)) return;
+  if (modal.open || drag !== null || !e.isPrimary || e.button !== 0 || !['aim', 'pick'].includes(g.phase)) return;
   e.preventDefault();
   awaken();
   drag = e.pointerId;
   board.setPointerCapture(drag);
+  if (g.phase === 'aim') {
+    dropGesture = { inGrid: pointerCell(e).inGrid, y: e.clientY, cancelled: false };
+  }
   aim(e);
   if (g.phase === 'pick') {
     const cell = pointerCell(e);
@@ -1678,6 +1893,7 @@ board.onpointerdown = (e) => {
   }
 };
 board.onpointermove = (e) => {
+  if (drag !== null && (drag !== e.pointerId || cancelDrop(e))) return;
   if ((e.pointerType === 'mouse' || drag === e.pointerId) && ['aim', 'pick'].includes(g.phase)) {
     aim(e);
     if (swapDrag && drag === e.pointerId && g.cursor !== swapDrag.startIdx) {
@@ -1687,10 +1903,10 @@ board.onpointermove = (e) => {
 };
 board.onpointerup = (e) => {
   if (e.pointerId !== drag) return;
-  drag = null;
   const activeSwapDrag = swapDrag;
-  swapDrag = null;
-  if (!inside(board, e) || modal.open) return;
+  const cancelled = cancelDrop(e) || (dropGesture ? g.phase !== 'aim' : g.phase !== 'pick');
+  resetDrag();
+  if (cancelled || !inside(board, e) || modal.open) return;
   const cell = pointerCell(e);
   aim(e);
   if (g.phase === 'pick') {
@@ -1712,9 +1928,8 @@ board.onpointerup = (e) => {
     g.drop();
   }
 };
-board.onlostpointercapture = board.onpointercancel = () => {
-  drag = null;
-  swapDrag = null;
+board.onlostpointercapture = board.onpointercancel = (e) => {
+  if (e.pointerId === drag) resetDrag();
 };
 document.addEventListener('visibilitychange', () => {
   suspendBgm(document.hidden);
@@ -1762,7 +1977,7 @@ new ResizeObserver(resize).observe(board);
 window.addEventListener('resize', resize);
 function box(x, y, w, h, r, fill, line, width = 2) {
   ctx.beginPath();
-  if (ctx.roundRect) ctx.roundRect(x, y, w, h, r);
+  if (!isVga() && ctx.roundRect) ctx.roundRect(x, y, w, h, r);
   else ctx.rect(x, y, w, h);
   if (fill) {
     ctx.fillStyle = fill;
@@ -1800,6 +2015,7 @@ function frostBadge(x, y, r) {
   ctx.restore();
 }
 function tile(type, x, y, sx = 1, sy = 1, rot = 0, light = false, frozen = false, iceAlpha = 1) {
+  if (isVga() && OrbiVga.tile(ctx, type, x, y, Math.min(1, (sx + sy) / 2))) return;
   const im = pets[type];
   if (!im?.naturalWidth) return;
   const wild = type === 9;
@@ -1879,16 +2095,17 @@ function draw() {
   const overSet = new Set(overList);
   const overflowing = overList.length > 0 && !g.up;
   const remain = g.overflowRemaining;
-  const soft = reduced.matches ? 0 : 1;
+  const retro = isVga();
+  const soft = reduced.matches || retro ? 0 : 1;
   const wave = Math.sin(time * 0.004) * soft;
-  const dangerPulse = 0.5 + 0.5 * Math.sin(time * (remain < 2000 ? 0.015 : 0.0085)) * soft;
+  const dangerPulse = g.overflowFrozen ? 0.45 : 0.5 + 0.5 * Math.sin(time * (remain < 2000 ? 0.015 : 0.0085)) * soft;
   const preview = idle && !blocked ? g.previewDrop(g.col) : null;
   const previewMatchSet = new Set(preview ? preview.matches : []);
   const previewWillMatch = previewMatchSet.size > 0;
   const previewOverDanger = !!(preview && preview.overLine && !previewWillMatch);
   const tint = blocked || previewOverDanger ? '#ff879e' : previewWillMatch ? '#ffe375' : '#91ffdf';
 
-  box(0, 0, W, VIRTUAL_H, 17, '#201737');
+  box(0, 0, W, VIRTUAL_H, 17, retro ? '#646' : '#201737');
   for (let i = 0; i < cells; i++) {
     const x = i % cols,
       y = Math.floor(i / cols);
@@ -1915,6 +2132,13 @@ function draw() {
               : y % 2
                 ? '#38606b'
                 : '#35616a';
+    }
+    if (retro) {
+      const selectedLane = idle && x === g.col;
+      const base = (x + y) % 2 ? '#434' : '#435';
+      color = selectedLane
+        ? blocked || previewOverDanger ? '#834' : previewWillMatch ? '#765' : '#465'
+        : y === 0 ? '#53354a' : base;
     }
     box(x * 100 + 1, y * 100 + 101, 98, 98, 7, color);
   }
@@ -1975,15 +2199,17 @@ function draw() {
     ctx.restore();
   }
 
-  for (let y = 2; y <= ROWS; y++)
-    for (let x = 1; x < cols; x++) sparkle(100 * x, 100 * y, 4.5, '#a88ac270');
+  if (!retro) {
+    for (let y = 2; y <= ROWS; y++)
+      for (let x = 1; x < cols; x++) sparkle(100 * x, 100 * y, 4.5, '#a88ac270');
+  }
 
-  box(0, 0, W, 98, 12, '#271949');
+  box(0, 0, W, 98, 12, retro ? '#213' : '#271949');
   if (idle) {
     const x = g.col * 100;
-    box(x + 2, 101, 96, VIRTUAL_H - 103, 10, null, tint, 3);
-    box(x + 5, 94, 90, 5, 2, tint);
-    if (preview) {
+    if (!retro) box(x + 2, 101, 96, VIRTUAL_H - 103, 10, null, tint, 3);
+    box(x + 10, 94, 80, 5, 2, tint);
+    if (preview && (!retro || previewWillMatch || previewOverDanger)) {
       const y = Math.floor(preview.target / cols) * 100 + 150;
       ctx.save();
       ctx.setLineDash([9, 6]);
@@ -2275,9 +2501,10 @@ function draw() {
 
   if (overflowing && g.phase !== 'over') {
     const ratio = Math.max(0, Math.min(1, remain / g.overflowLimit));
-    const urgent = remain <= 2000;
-    const pillW = 236,
-      pillH = 44,
+    const urgent = !g.overflowFrozen && remain <= 2000;
+    const fontSize = Math.min(40, Math.max(25, Math.round(13 * W / board.clientWidth)));
+    const pillW = fontSize * 9,
+      pillH = fontSize * 1.64,
       px = W / 2 - pillW / 2,
       py = RED_LINE_Y - pillH / 2;
     const scale = urgent ? 1 + 0.055 * dangerPulse : 1;
@@ -2290,11 +2517,11 @@ function draw() {
     if (barW > 4) {
       box(px + 7, py + 7, barW, pillH - 14, 15, urgent ? '#ff2952d8' : '#e63360bb');
     }
-    ctx.font = '900 25px "Trebuchet MS",system-ui,sans-serif';
+    ctx.font = '900 ' + fontSize + 'px "Trebuchet MS",system-ui,sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = urgent ? '#fff7a8' : '#ffffff';
-    ctx.fillText('⚠ 超线 ' + (remain / 1000).toFixed(1) + 's', W / 2, RED_LINE_Y + 1);
+    ctx.fillText((g.overflowFrozen ? '已冻结 ' : '⚠ 超线 ') + rescueTime(remain) + 's', W / 2, RED_LINE_Y + 1);
     ctx.restore();
     ctx.textBaseline = 'alphabetic';
   }
@@ -2375,6 +2602,7 @@ function frame(now) {
       hint();
       lastHintUpdate = now;
     }
+    if (!$('cardBonus').hidden && time > bonusUntil) $('cardBonus').hidden = true;
     if (comboTimer && time > comboTimer) {
       $('combo').classList.remove('pop');
       comboTimer = 0;
@@ -2505,7 +2733,7 @@ async function makeCard(record) {
     label(String(value), x, 832, 54, cream, 325);
   }
   const extras = [];
-  if (record.rogueWon) extras.push('🏆 肉鸽通关');
+  if (record.rogueWon) extras.push('🏆 零号委托通关');
   if (record.rogueCards) extras.push('构筑 ' + record.rogueCards + ' 张卡');
   if (record.blitzAddedMs) extras.push('连击加时 +' + Math.round(record.blitzAddedMs / 1000) + 's');
   if (record.mode !== 'rogue') {
