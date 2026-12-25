@@ -2360,17 +2360,16 @@ code {
 }
 .rogueStatus {
   position: absolute;
-  bottom: 8px;
+  top: calc(100% + 4px);
   left: 50%;
   transform: translateX(-50%);
-  z-index: 3;
   display: flex;
-  gap: 5px;
-  pointer-events: none;
-  max-width: 96%;
-}
-#well.danger .rogueStatus {
-  visibility: hidden;
+  gap: 4px;
+  width: max-content;
+  max-width: 90vw;
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
 }
 .rogueStatus span {
   font-size: 11px;
@@ -3285,11 +3284,7 @@ dialog.wide h2 { font-size: clamp(18px, 3.1dvh, 25px); margin-bottom: 8px; }
   color: #ffe89e;
   border-radius: 24px;
 }
-.rogueStatus {
-  pointer-events: auto;
-  flex-wrap: wrap;
-  justify-content: center;
-}
+.rogueStatus > * { flex: none; }
 .rogueStatus button.statusMore {
   font-size: 11px;
   font-weight: 900;
@@ -3621,3 +3616,216 @@ dialog.wide h2 { font-size: clamp(18px, 3.1dvh, 25px); margin-bottom: 8px; }
   }
 }
 
+
+/* Keep the global charge counter separate from optional partner counters. */
+#verticalMeter {
+  font-size: 12px;
+  font-weight: 900;
+  color: #92faff;
+  font-variant-numeric: tabular-nums;
+}
+#verticalMeter.empty { color: #ffd086; }
+.rogueBar.has-event .rogueSquad { display: none; }
+@media (max-width: 560px), (max-height: 575px) {
+  .rogueBar.has-event .rogueGoal { display: none; }
+  .rogueMain { gap: 5px; }
+  .rogueBar.has-event:has(#verticalMeter:not([hidden])) .rogueStage { display: none; }
+}
+@media (max-width: 378px) {
+  .rogueBar:has(#verticalMeter:not([hidden])) .rogueStage { display: none; }
+  .rogueBar .rogueEvent { padding-inline: 4px; font-size: 10px; }
+}
+
+@media (max-aspect-ratio: 1/1) {
+  .rogueBar .rogueStatus { top: auto; bottom: calc(100% + 4px); }
+  .rogueStatus span { font-size: 10px; padding: 1px 5px; }
+  #game.is-rogue { padding-top: calc(var(--top) + 118px); }
+}
+@media (aspect-ratio > 1/1) and (min-height: 576px) {
+  #game.is-rogue { padding-top: calc(var(--top) + 80px); }
+  .arena.is-rogue {
+    --cell: min(calc((100dvh - var(--top) - var(--bottom) - 170px) / 9), calc(62vw / var(--cols)), 88px);
+  }
+}
+@media (max-height: 575px) and (orientation: landscape) {
+  #game.is-rogue { padding-top: 54px; }
+  .arena.is-rogue { --cell: min(calc((100dvh - 119px) / 9), calc((100vw - 365px) / var(--cols))); }
+  .rogueBar .rogueStatus {
+    top: 52px;
+    left: calc(50% - 48vw);
+    transform: none;
+    flex-direction: column;
+    overflow: auto;
+    max-width: min(112px, calc((100vw - var(--cell) * 9 - 250px) / 2));
+    max-height: calc(100dvh - 75px);
+  }
+  .rogueStatus span { font-size: 10px; padding: 2px 4px; white-space: normal; }
+}
+
+/* Board feedback shares a dedicated row with the control hint. */
+#noticeRail {
+  grid-column: 1/-1;
+  display: grid;
+  min-width: 0;
+  width: 100%;
+  align-items: center;
+  justify-items: center;
+}
+#noticeRail > * { grid-area: 1 / 1; }
+#noticeRail #cardBonus {
+  position: static;
+  transform: none;
+  font-size: clamp(12px, 2vw, 16px);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.4;
+  text-align: center;
+}
+#noticeRail:has(#cardBonus:not([hidden])) #hint:not(.warning) { visibility: hidden; }
+#noticeRail:has(#hint.warning) #cardBonus { display: none; }
+#noticeRail #cardBonus.signature {
+  display: flex; align-items: center; gap: 7px;
+  color: #fff1be;
+  background: linear-gradient(115deg,#372466,#281849);
+  border: 1px solid #ffda80;
+  padding: 2px 12px;
+}
+#cardBonus img { width: 25px; height: 25px; object-fit: contain; }
+#cardBonus b { color: #ffda80; }
+#cardBonus span { overflow:hidden; text-overflow:ellipsis; }
+#deckBtn.ready { border-color:#a0ffe2; color:#adffe5; background:#234965; }
+.previewGroup.dual { grid-template-columns: repeat(3,minmax(0,1fr)); gap:4px; }
+.dual .holdCard, .dual .preview { padding-inline:2px; min-width:0; }
+.dual .nextWrap { max-width:100%; }
+.dual .slotHead { white-space:nowrap; }
+.dual kbd { display:none; }
+#targetPanel { overflow:auto; min-height:0; padding: 10px 2px; }
+#targetTitle { color:#ffe693; font-size:18px; }
+#targetNote { font-size:14px; color:#e5d8ff; line-height:1.5; margin:6px 0 12px; }
+.petChoices {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:8px;
+  margin: 5px auto;
+  width:min(100%,530px);
+}
+.petChoices button {
+  display:grid; justify-items:center; align-content:center;
+  gap:4px;
+  padding:6px 2px;
+  background:linear-gradient(150deg,#55457f,#332456);
+  color:#f9f6ff;
+  border:1.5px solid #ab8de5;
+  border-radius:14px;
+  font-size:clamp(12px,2.2vw,16px);
+  min-height:46px;
+  font-weight:800;
+}
+.petChoices img { width:clamp(37px,8dvh,74px); aspect-ratio:1; object-fit:contain; }
+.petChoices button[aria-pressed="true"] {
+  background:linear-gradient(155deg,#664b74,#482955);
+  color:#ffedac;
+  border-color:#ffd570;
+  box-shadow:inset 0 0 0 2px #fbc962;
+}
+#draftPanel:has(#targetPanel:not([hidden])) .draftActions {grid-template-columns:1fr 1.6fr;}
+#draftPanel:has(#targetPanel:not([hidden])) #confirmCard {grid-column:auto;}
+#activeCards {display:grid; gap:6px; max-height:42dvh; overflow-y:auto; padding:5px;}
+#activeCards .minor { margin:0; width:100%; font-size:14px; }
+#activeCards button:disabled {opacity:0.6;}
+#activeCards .minor[aria-expanded=true] { color:#ffe387; }
+#activeCards .petChoices img {width:36px;}
+@media (max-aspect-ratio: 1/1) {
+  #noticeRail { grid-row:4; }
+  .arena .skills { position:static; align-self:stretch; grid-row:3; min-width:0; }
+  .arena .skill { min-width:0; white-space:nowrap; }
+  .previewGroup.dual { flex:2.4; gap:3px; }
+  .previewGroup.dual .slotHead { font-size:10px; }
+  #noticeRail #hint { line-height:1.25; font-size:clamp(12px,3.35vw,15px); padding:3px 7px; }
+  #noticeRail #cardBonus { font-size:clamp(12px,3.4vw,15px); }
+  #game:not([hidden]) ~ #toast { top:calc(var(--top) + 49px); padding:5px 9px; font-size:12px; }
+  #game:not([hidden]) ~ #toast img { height:24px; width:24px; }
+}
+@media (max-height:575px) and (orientation:landscape) {
+  .petChoices button { display:flex; align-items:center; justify-content:center; padding:2px; }
+  #targetPanel {padding:2px;}
+  #targetNote {font-size:12px; margin:2px 0;}
+  #targetTitle {font-size:14px;}
+  .dual .slotHead {font-size:10px;}
+  .dual .nextWrap { width:34px; height:34px; }
+}
+
+/* Two ingredients converge into the partner portrait. */
+#evoOverlay {pointer-events:auto; cursor:pointer; animation-duration:var(--evo-time); overflow:hidden;}
+.evoCardBox {width: min(91%,370px); max-height:96%; padding:12px; gap:6px; animation-duration:var(--evo-time);}
+.evoPortrait {width:clamp(43px,calc(1.6 * var(--cell)),98px); aspect-ratio:1; object-fit:contain;
+  filter:drop-shadow(0 0 12px #ffc94290); animation:portraitRise var(--evo-time) ease-out both;}
+.evoInputs { position:absolute; width:94%; justify-content:center; animation:joinCards var(--evo-time) ease-in-out both;}
+.evoInputs span {display:grid; justify-items:center; gap:4px; width:42%; background:#342558; padding:9px 4px;}
+.evoInputs .draftArt {width:42px; height:42px;}
+.evoInputs span:first-child {transform:rotate(-7deg);}
+.evoInputs span:last-child {transform:rotate(7deg);}
+.evoTitle, .evoSub {animation:portraitRise var(--evo-time) ease-out both;}
+.evoTitle {font-size:clamp(15px,calc(var(--cell) * .54),22px);}
+.evoSub {line-height:1.35;}
+@keyframes joinCards {
+  0% {transform:translateY(22%) scale(1.2);opacity:0;}
+  14%,27% {transform:translateY(25%) scale(1);opacity:1;}
+  39%,100% {transform:translateY(32%) scale(.15);opacity:0;}
+}
+@keyframes portraitRise {
+  0%,32% {transform:scale(.5); opacity:0;}
+  46% {transform:scale(1.14);opacity:1;}
+  54%,100% {transform:scale(1);opacity:1;}
+}
+@media (prefers-reduced-motion:reduce) {
+  .evoInputs {display:none;}
+  #evoOverlay, .evoCardBox, .evoPortrait, .evoTitle, .evoSub {animation:none;}
+}
+@media (max-height:575px) and (orientation:landscape) {
+  .evoBadge {display:none;}
+  .evoCardBox {padding:6px;gap:2px;}
+  .evoSub {font-size:11px;}
+  #game:not([hidden]) ~ .achToast { top:4px; padding:5px 12px; }
+  .achToast .achBody span, .achToast .achBody small { display:none; }
+  .achToast .achIcon { width:24px; height:24px; font-size:16px; }
+}
+@media (max-aspect-ratio:1/1) {
+  .arena .hudTop {container-type:inline-size;}
+  .arena #score { white-space:nowrap; font-size:clamp(14px,5.3cqw,22px); letter-spacing:0; }
+  .arena #score.long {font-size:clamp(11px,4cqw,15px);}
+  .arena.is-rogue .hudTop:has(.dual) .score {flex:1.12;}
+}
+@container (max-width:310px) {
+  .hudTop .energy {padding:0 4px;}
+  .hudTop .energy > span {font-size:0;}
+  .hudTop .energy > span svg {width:11px;}
+  .hudTop #power {font-size:11px;}
+  .hudTop .slotHead {font-size:10px;}
+  .hudTop #meter {gap:1px;}
+}
+
+#activeCards { max-height:none; overflow:visible; margin-bottom:8px; }
+#activeCards .minor {
+  border-radius:12px; border:1px solid #b49be5; background:#2d1d52;
+  padding:8px; min-height:42px; color:#fff;
+}
+#activeCards .activeConfirm { background:#ffdd76; border-color:#fff1ac; color:#381953; font-weight:900; }
+#activeCards:has([aria-expanded=true]) .activeToggle:not([aria-expanded=true]) {display:none;}
+#deckPanel:has(.activeToggle[aria-expanded=true]) :is(#deckStats,#deckList,.deckFooter) {display:none;}
+@media (max-height:575px) and (orientation:landscape) {
+  dialog:has(#deckPanel:not([hidden])) .content {padding-block:9px;}
+  dialog:has(#deckPanel:not([hidden])) h2 {font-size:17px;margin-bottom:4px;}
+  #activeCards {margin:0;gap:4px;}
+  #activeCards .minor {min-height:36px;padding:4px;}
+  #activeCards .petChoices {margin:0;gap:4px;}
+}
+
+.codexRoute {font-size:12px; color:#f0dcff; line-height:1.5;}
+.codexRoute summary {cursor:pointer; color:#ffe58b; font-weight:800; padding:4px 0;}
+.holdCard {position:relative;}
+.holdCard[data-attach]:not([data-attach=""])::after {
+  content:attr(data-attach); position:absolute; right:-2px; bottom:0; border-radius:50%;
+  width:1.5em; line-height:1.5; color:#9fffe1; background:#34214b; font-size:12px;
+}

@@ -26,6 +26,7 @@ const ARCHETYPES = Object.freeze({
 
 // Archetype mapping for all static cards (keeps card definitions clean and concise).
 const CARD_ARCH = Object.freeze({
+  rewrite: 'control', dispatch: 'control',
   hold_slot: 'control', hold_warm: 'frost', combo_score: 'resonance', combo_resonate: 'resonance',
   energy_tank: 'resonance', super_cap: 'thunder', long_run: 'sword', double_salute: 'pursuit', fate_four: 'risk',
   pet_1: 'ink', pet_2: 'pursuit', pet_3: 'melt', pet_4: 'control', pet_5: 'frost', pet_6: 'resonance',
@@ -55,9 +56,9 @@ const STAGES = Object.freeze([
   Object.freeze({ id: 1, roman: 'Ⅱ', name: '拓荒', score: 100, drops: 45, targetSquad: 6, iceRate: 0, rockRate: 0, rockCap: 0, eventGap: 0, scoreMult: 2.2, desc: '第 6 位伙伴加入 · 得分 ×2.2' }),
   Object.freeze({ id: 2, roman: 'Ⅲ', name: '寒潮', score: 250, drops: 90, targetSquad: 6, iceRate: 0.03, rockRate: 0, rockCap: 0, eventGap: 0, scoreMult: 3.1, desc: '环境寒潮 · 冰封出现 · 得分 ×3.1' }),
   Object.freeze({ id: 3, roman: 'Ⅳ', name: '裂隙', score: 450, drops: 140, targetSquad: 7, iceRate: 0.05, rockRate: 0.05, rockCap: 2, eventGap: 0, scoreMult: 4.2, desc: '第 7 位伙伴加入 · 岩石出现 · 得分 ×4.2' }),
-  Object.freeze({ id: 4, roman: 'Ⅴ', name: '过载', score: 700, drops: 195, targetSquad: 7, iceRate: 0.08, rockRate: 0.07, rockCap: 3, eventGap: 14, scoreMult: 5.4, desc: '环境事件开启 · 得分 ×5.4' }),
-  Object.freeze({ id: 5, roman: 'Ⅵ', name: '临界', score: 1000, drops: 250, targetSquad: 8, iceRate: 0.15, rockRate: 0.10, rockCap: 3, eventGap: 12, scoreMult: 6.8, desc: '第 8 位伙伴加入 · 得分 ×6.8' }),
-  Object.freeze({ id: 6, roman: 'Ⅶ', name: '无尽', score: 1500, drops: 320, targetSquad: 8, iceRate: 0.18, rockRate: 0.14, rockCap: 4, eventGap: 10, scoreMult: 8.2, desc: '环境持续升温 · 得分 ×8.2' }),
+  Object.freeze({ id: 4, roman: 'Ⅴ', name: '过载', score: 700, drops: 195, targetSquad: 7, iceRate: 0.08, rockRate: 0.07, rockCap: 4, eventGap: 10, scoreMult: 5.4, desc: '环境事件开启 · 得分 ×5.4' }),
+  Object.freeze({ id: 5, roman: 'Ⅵ', name: '临界', score: 1000, drops: 250, targetSquad: 8, iceRate: 0.15, rockRate: 0.10, rockCap: 5, eventGap: 8, scoreMult: 6.8, desc: '第 8 位伙伴加入 · 得分 ×6.8' }),
+  Object.freeze({ id: 6, roman: 'Ⅶ', name: '无尽', score: 1500, drops: Infinity, targetSquad: 8, iceRate: 0.18, rockRate: 0.14, rockCap: 6, eventGap: 7, scoreMult: 8.2, desc: '环境持续升温 · 得分 ×8.2' }),
 ]);
 
 function stageFor(points = 0, drops = 0) {
@@ -69,8 +70,11 @@ function stageFor(points = 0, drops = 0) {
   return Math.max(sStage, dStage);
 }
 
-// 6 Environmental Events (telegraphed 3 drops ahead; no back-to-back strong events).
+// Environmental Events (telegraphed 3 drops ahead; no back-to-back strong events).
 const ENV_EVENTS = Object.freeze({
+  uplift: Object.freeze({ id: 'uplift', name: '地层隆起', icon: '⛰️', strong: true, telegraph: 3, desc: '金色箭头列底部升起岩石，整列上移一格' }),
+  frost_front: Object.freeze({ id: 'frost_front', name: '霜线压境', icon: '🌨️', strong: false, telegraph: 3, desc: '冰封最高 3 列的顶端普通团团' }),
+  power_cut: Object.freeze({ id: 'power_cut', name: '能源封锁', icon: '🔒', strong: true, telegraph: 3, duration: 4, desc: '接下来 4 投自然消除不提供基础能量，额外回能保留' }),
   cold_snap: Object.freeze({ id: 'cold_snap', name: '寒潮', icon: '❄️', strong: false, telegraph: 3, desc: '随机冰封 2 只普通团团' }),
   falling_rock: Object.freeze({ id: 'falling_rock', name: '落石', icon: '🪨', strong: true, telegraph: 3, desc: '在预警列落下一块岩石' }),
   energy_overload: Object.freeze({ id: 'energy_overload', name: '能源过载', icon: '⚡', strong: false, telegraph: 3, duration: 3, desc: '接下来 3 投技能消耗 +1' }),
@@ -92,7 +96,7 @@ const PET_ABILITIES = Object.freeze({
   9: Object.freeze({ baseName: '万能百搭', baseDesc: '可替代任意常规角色参与匹配', upgradeName: '构成序列', upgradeDesc: '自然消除后将本组主要常规角色复制为下一手' }),
   10: Object.freeze({ baseName: '噬冬', baseDesc: '吸 1 冰壳得 1 寒意（无冰 2 组得 1），满 3 爆发', upgradeName: '临终别礼', upgradeDesc: '满 3 寒意释放幻影横斩清除最多冰行/最密行' }),
   11: Object.freeze({ baseName: '悦心音调', baseDesc: '每波含梨诺获 1 音符，满 2 音符回 2 能量', upgradeName: '闪耀焦点', upgradeDesc: '满音符进入 4 投演唱：前 3 波各 +1 能，首红线 +2s' }),
-  12: Object.freeze({ baseName: '归穹宇', baseDesc: '天生支持陈千语纵向 3+ 连消（纯纵消得分 80%、每 2 次充能 1 次）', upgradeName: '见天河', upgradeDesc: '纵消时向上下各追加 1 格剑气攻击' }),
+  12: Object.freeze({ baseName: '归穹宇', baseDesc: '天生支持陈千语纵向 3+ 连消（纯纵消得分 80%、每 2 次充能 1 次）', upgradeName: '见天河', upgradeDesc: '纵消向两端各追加 1 格剑气，四连及以上各 2 格' }),
   13: Object.freeze({ baseName: '导电', baseDesc: '消除佩丽卡施加导电标记，相邻自然消除触发', upgradeName: '即时协议·闪链', upgradeDesc: '导电触发时蓝白电弧弹射清除附近 2 目标' }),
 });
 
@@ -100,8 +104,20 @@ function standbyPets(pool) {
   return pool.length >= roster.squadLimit ? [] : ALL_NORMAL_PETS.filter(id => !pool.includes(id));
 }
 
-// Static definitions of 79 unique cards + dynamic `invite_<id>` partner recruitment contracts.
+// Static definitions of 81 unique cards + dynamic `invite_<id>` partner recruitment contracts.
 const STATIC_CARDS = [
+  {
+    id: 'rewrite', name: '命运改写', cat: 'squad', rarity: 'legendary', max: 1, icon: '🪶',
+    benefit: '每 8 投可在卡组中指定当前伙伴一次，保留附着和冰封。获得时立即可用。',
+    cost: '随机增援一位伙伴，不能改写管理员',
+    eligible: r => standbyPets(r.pool).length > 0,
+  },
+  {
+    id: 'dispatch', name: '紧急调度', cat: 'squad', rarity: 'rare', max: 1, icon: '📦',
+    benefit: '每 10 投可在卡组中换掉当前伙伴，直接取用预告。获得时立即可用。',
+    cost: '每次消耗 1 能量，原手牌及附着丢弃',
+    eligible: () => true,
+  },
   // 1. 基础机制与能量经济 (9)
   {
     id: 'hold_slot',
@@ -122,7 +138,7 @@ const STATIC_CARDS = [
     rarity: 'rare',
     max: 1,
     icon: '🧤',
-    benefit: '每次投放前可用两次暂存。存入冰封团团时立即破冰。',
+    benefit: '开启独立暂存槽 B。两槽合计每投可用两次，存入时破冰。',
     cost: '红线倒计时 -0.5 秒',
     eligible: (r, m) => !m.holdDisabled && m.holdLimit >= 1 && !r.cards.includes('attach_prism'),
   },
@@ -133,7 +149,7 @@ const STATIC_CARDS = [
     rarity: 'common',
     max: 1,
     icon: '🔥',
-    benefit: '横消每组 +1 分。连续消除第 2、3、4、5 波每组再加 2、5、9、14 分，之后继续递增。',
+    benefit: '每组 +1 分，连击每组再加 2 / 5 / 9 / 14… 分。第 3 波赠棱镜附着。',
     cost: '',
     starter: true,
     eligible: (r, m) => m.comboScoreMult === 0,
@@ -145,7 +161,7 @@ const STATIC_CARDS = [
     rarity: 'rare',
     max: 1,
     icon: '⚡',
-    benefit: '连击奖励翻倍。第 2 波起每波多充 1 能量。',
+    benefit: '连击加分翻倍，第 2 波起每波多回 1 能量。累计 3 波连击奖励后引爆九宫格。',
     cost: '第一波横消中，每组恰好 3 只时少得 1 分',
     eligible: (r, m) => m.comboScoreMult >= 1,
   },
@@ -156,7 +172,7 @@ const STATIC_CARDS = [
     rarity: 'common',
     max: 2,
     icon: '🔋',
-    benefit: '能量上限 +3，立刻恢复 5 能量。',
+    benefit: '能量上限 +3，立即回 5。每层可存 2 点溢出能量，付费发动技能后自动补回。',
     cost: '',
     starter: true,
     eligible: (r, m) => !m.allSkillsDisabled && m.cap < 15,
@@ -168,7 +184,7 @@ const STATIC_CARDS = [
     rarity: 'rare',
     max: 1,
     icon: '💠',
-    benefit: '能量上限 +5。每溢出 1 能量，转为 5 分。',
+    benefit: '能量上限 +5，溢出每点 +5 分。累计溢出 4 点后，下次自然消除放电攻击 2 格。',
     cost: '换位消耗 +1',
     eligible: (r, m) => !m.allSkillsDisabled && m.cap < 15,
   },
@@ -179,7 +195,7 @@ const STATIC_CARDS = [
     rarity: 'common',
     max: 2,
     icon: '🐉',
-    benefit: '横消第 4 只起，每只每层 +5 分。本波额外回 1 能量。',
+    benefit: '横向第 4 只起每只每层 +5 分，回 1 能量。横四连赠爆破附着，每次操作限一次。',
     cost: '升到第 2 层时，自救时间缩短 0.5 秒',
     starter: true,
     eligible: () => true,
@@ -191,7 +207,7 @@ const STATIC_CARDS = [
     rarity: 'common',
     max: 1,
     icon: '🎆',
-    benefit: '同一波横消至少两组，额外得 12 分和 2 能量。',
+    benefit: '同波消两组得 12 分、2 能量，发射两枚追踪弹。第 2 波只消一组也得 6 分、1 能量。',
     cost: '',
     eligible: () => true,
   },
@@ -203,7 +219,7 @@ const STATIC_CARDS = [
     max: 1,
     icon: '🃏',
     benefit: '立即获得 2 次重抽。下轮起每次可从 4 张牌里选 1 张。',
-    cost: '后续选牌分数门槛 +10%',
+    cost: '',
     eligible: () => true,
   },
 
@@ -346,7 +362,7 @@ const STATIC_CARDS = [
     rarity: 'rare',
     max: 1,
     pet: 12,
-    benefit: '陈千语纵消时沿本列向上下各追加 1 格剑气攻击（可碎冰毁岩）。',
+    benefit: '陈千语纵消时向两端各追加 1 格剑气，四连及以上各 2 格，可碎冰毁岩。',
     cost: '',
     starter: true,
     eligible: (r) => r.pool.includes(12),
@@ -372,7 +388,7 @@ const STATIC_CARDS = [
     rarity: 'rare',
     max: 2,
     icon: '🗡️',
-    benefit: '随机为队内 1 位尚未具备纵消能力的常规伙伴赋予专属纵向三消（每局最多额外 2 位）。',
+    benefit: '选择一位伙伴获得专属纵消，最多训练两位。陈千语天生能纵消。',
     cost: '获得纵消的伙伴常规抽取权重略降；纯专属纵消得分 80%、每 2 次充能 1 次',
     eligible: (r, m) =>
       !m.allVertical &&
@@ -387,8 +403,8 @@ const STATIC_CARDS = [
     contract: true,
     max: 1,
     icon: '⚔️',
-    benefit: '全体常规伙伴解锁纵向三消，可构成十字、T 形、L 形消除（交叉点只算一次）。',
-    cost: '随机增援 1 位伙伴（满编时冰封 +8%）；纯全局纵消无基础充能、得分 70%、能力效率减半',
+    benefit: '全局纵消初始 2 次，每波耗 1 次。横消每波补 1 次，最多 2 次。专属纵消始终免费。',
+    cost: '增援 1 位（满编冰封 +8%）。纯全局纵消得分 70%，无基础回能，能力效率减半',
     eligible: (r, m) => !m.allVertical && !r.cards.includes('slim_squad') && !r.cards.includes('extreme_compress'),
   },
 
@@ -400,7 +416,7 @@ const STATIC_CARDS = [
     rarity: 'legendary',
     max: 1,
     icon: '🌸',
-    benefit: '队伍超过 5 种常规伙伴后，每多 1 种，横消每组 +3 分。满 8 种再将消除分 ×1.25。',
+    benefit: '超过 5 人每多一人每组 +3 分，满编再 ×1.25。连续三波主角各异，赠棱镜并回 2 能量。',
     cost: '红线倒计时 -0.5 秒',
     eligible: (r) => r.pool.length >= 6,
   },
@@ -411,7 +427,7 @@ const STATIC_CARDS = [
     rarity: 'legendary',
     max: 1,
     icon: '✂️',
-    benefit: '随机移除一种常规伙伴，之后不再抽到它。棋盘和预告保持不变。',
+    benefit: '指定一位伙伴移出发牌池。棋盘和预告保持不变。',
     cost: '能量上限 -1，扩容加成合计减半，向上取整且至少保留 1 点加成',
     eligible: (r, m) => r.pool.length >= 5 && !m.allVertical,
   },
@@ -422,7 +438,7 @@ const STATIC_CARDS = [
     rarity: 'common',
     max: 1,
     icon: '🌟',
-    benefit: '随机选一位焦点伙伴。常规抽取概率提高 10 个百分点，横消时每只 +3 分。',
+    benefit: '指定一位焦点伙伴，提高抽取概率。自然消除每只 +3 分，每波额外回 1 能量。',
     cost: '能量上限 -1',
     eligible: (r) => r.pool.length >= 4,
   },
@@ -433,7 +449,7 @@ const STATIC_CARDS = [
     rarity: 'rare',
     max: 1,
     icon: '🎨',
-    benefit: '本波与上次横消的首组主要角色不同，本波得分 ×1.6。',
+    benefit: '本波与上次主角不同，得分 ×1.6。累计两次换色，追击最高列 1 格。',
     cost: '与上次同色时，首波三消少得 1 分',
     eligible: () => true,
   },
@@ -458,7 +474,7 @@ const STATIC_CARDS = [
     rarity: 'rare',
     max: 1,
     icon: '🌈',
-    benefit: '含管理员的横排消除至少 5 只或连起两种角色，本波额外得 15 分和 2 能量。',
+    benefit: '管理员连起两种角色或参与五消，+15 分并回 2 能量。桥接两种角色时追加十字攻击。',
     cost: '红线倒计时 -0.5 秒',
     eligible: (r, m) => m.wild,
   },
@@ -483,7 +499,7 @@ const STATIC_CARDS = [
     max: 1,
     icon: '❄️',
     contract: true,
-    benefit: '每破 1 块冰得 5 分。同一波破冰至少 2 块，再回 1 能量。',
+    benefit: '每破 1 块冰得 5 分。同波破冰至少 2 块，回 1 能量并赠冰霜附着，每次操作限赠一次。',
     cost: '开启冰封山团团（14% 概率）',
     eligible: (r) => !r.cards.includes('ice_contract'),
   },
@@ -528,7 +544,7 @@ const STATIC_CARDS = [
     rarity: 'rare',
     max: 1,
     icon: '🏛️',
-    benefit: '横消后棋盘每剩 1 块冰，本波每组多得 1 分，最多多得 8 分。',
+    benefit: '每块留冰每组 +1 分，最多 +8。留冰时消除庄方宜、莱万汀、别礼或梨诺，额外积累 1 层。',
     cost: '清底行消耗 +1',
     eligible: (r, m) => m.iceRate > 0,
   },
@@ -539,7 +555,7 @@ const STATIC_CARDS = [
     rarity: 'common',
     max: 1,
     icon: '♨️',
-    benefit: '每累计破冰 5 块，恢复 2 能量并提高 1 点能量上限，最多提高 4 点。',
+    benefit: '每破 5 块冰回 2 能量。前 4 次各扩容 1 点并赠冰霜附着。',
     cost: '',
     eligible: (r, m) => m.iceRate > 0 && !m.allSkillsDisabled,
   },
@@ -563,7 +579,7 @@ const STATIC_CARDS = [
     rarity: 'legendary',
     max: 1,
     icon: '🔀',
-    benefit: '换位引发的所有横消得分 ×2，首次消除返还 2 能量。',
+    benefit: '换位引发自然消除得分 ×2，首波回 2 能量并在消除中心追加十字攻击。',
     cost: '重力反转消耗 +1',
     eligible: (r, m) => !m.allSkillsDisabled && !m.disabledSkills[0],
   },
@@ -574,7 +590,7 @@ const STATIC_CARDS = [
     rarity: 'rare',
     max: 1,
     icon: '🌀',
-    benefit: '重力反转少耗 1 能量。上浮和落回引发的横消得分 ×1.8。',
+    benefit: '反转少耗 1 能量，反转消除得分 ×1.8。上浮时消除赠引力附着。',
     cost: '换位消耗 +1',
     eligible: (r, m) => !m.allSkillsDisabled && !m.disabledSkills[1],
   },
@@ -585,7 +601,7 @@ const STATIC_CARDS = [
     rarity: 'legendary',
     max: 1,
     icon: '🌌',
-    benefit: '重力反转引发至少两波横消，落地后得 15 分并返还 3 能量。',
+    benefit: '反转首波消除发射 1 枚猎矢，第二波再射 2 枚，落回后得 15 分并返 3 能量。',
     cost: '失去「连锁共振」的额外充能',
     eligible: (r, m) => !m.allSkillsDisabled && !m.disabledSkills[1],
   },
@@ -596,7 +612,7 @@ const STATIC_CARDS = [
     rarity: 'rare',
     max: 1,
     icon: '🧹',
-    benefit: '清底行少耗 1 能量。每清掉 3 只，再返还 1 能量。',
+    benefit: '清行少耗 1 能量，每清 3 只返 1 点，最多 3 点。向相邻未清行溅射最多 2 格。',
     cost: '红线倒计时 -0.5 秒',
     eligible: (r, m) => !m.allSkillsDisabled && !m.disabledSkills[2],
   },
@@ -618,7 +634,7 @@ const STATIC_CARDS = [
     rarity: 'common',
     max: 1,
     icon: '🎵',
-    benefit: '每用一次技能得 5 分。前 3 次还会各提高 1 点能量上限。',
+    benefit: '每次技能 +5 分，前 3 次各扩容 1 点。每 3 次回 2 能量，下一次技能附带两枚追踪弹。',
     cost: '',
     eligible: (r, m) => !m.allSkillsDisabled,
   },
@@ -643,7 +659,7 @@ const STATIC_CARDS = [
     max: 1,
     icon: '⚔️',
     contract: true,
-    benefit: '每有一列堆到 6 层或更高，消除得分 +25%。解除红线警报再得 12 分和 2 能量。',
+    benefit: '每列高达 6 层得分 +25%，并为蓄力角色额外积 1 层。解除红线再得 12 分和 2 能量。',
     cost: '红线倒计时 -0.5 秒',
     eligible: () => true,
   },
@@ -654,7 +670,7 @@ const STATIC_CARDS = [
     rarity: 'rare',
     max: 1,
     icon: '🛡️',
-    benefit: '红线超时时自动清底行，抵消一次失败。用掉后再选 3 次牌即可恢复。',
+    benefit: '红线超时自动清除承重行。用掉后累计完成 4 次横向四连或连击波即可恢复。',
     cost: '',
     eligible: () => true,
   },
@@ -665,7 +681,7 @@ const STATIC_CARDS = [
     rarity: 'rare',
     max: 1,
     icon: '🏔️',
-    benefit: '棋盘上方 4 行的横消得分 ×2，且每波多回 1 能量。',
+    benefit: '危险侧 4 行内自然消除得分 ×2，每波回 1 能量，追加十字攻击。',
     cost: '清底行消耗 +1',
     eligible: () => true,
   },
@@ -689,7 +705,7 @@ const STATIC_CARDS = [
     max: 1,
     icon: '⏳',
     contract: true,
-    benefit: '立即获得 2 次重抽。所有消除得分 ×1.5。',
+    benefit: '获得 2 次重抽，消除分 ×1.3。每 12 投随机获得爆破附着或冰封下一只普通伙伴。',
     cost: '随机 1 位待命伙伴入队（满编则 +8% 冰封），且自救时间最多 3.5 秒',
     eligible: () => true,
   },
@@ -702,7 +718,7 @@ const STATIC_CARDS = [
     rarity: 'rare',
     max: 1,
     icon: '💣',
-    benefit: '解锁爆破附着（基础 5% 概率），落地后引发 3×3 九宫格爆破。',
+    benefit: '立即获得一次爆破附着，之后基础概率 9%。落地引发 3×3 爆破。',
     cost: '能量上限 -1',
     eligible: () => true,
   },
@@ -713,7 +729,7 @@ const STATIC_CARDS = [
     rarity: 'rare',
     max: 1,
     icon: '⚡',
-    benefit: '解锁雷电附着（基础 5% 概率），落地后沿重力方向贯穿最多 4 格。',
+    benefit: '解锁雷电附着（基础 6% 概率），落地后沿重力方向贯穿最多 4 格。',
     cost: '换位消耗 +1',
     eligible: () => true,
   },
@@ -724,7 +740,7 @@ const STATIC_CARDS = [
     rarity: 'rare',
     max: 1,
     icon: '🌈',
-    benefit: '解锁棱镜附着（基础 4% 概率），落地时智能变色匹配周围最优消除。',
+    benefit: '解锁棱镜附着（基础 8% 概率），落地时智能变色匹配周围最优消除。',
     cost: '暂存上限最多 1 次，自救时间 -0.5 秒',
     eligible: () => true,
   },
@@ -735,7 +751,7 @@ const STATIC_CARDS = [
     rarity: 'rare',
     max: 1,
     icon: '❄️',
-    benefit: '解锁冰霜附着（基础 5% 概率），落地后触发十字攻击并破冰。',
+    benefit: '解锁冰霜附着（基础 6% 概率），落地后触发十字攻击并破冰。',
     cost: '冰封率 +4%（未开冰封时提前以 6% 开启）',
     eligible: () => true,
   },
@@ -746,7 +762,7 @@ const STATIC_CARDS = [
     rarity: 'rare',
     max: 1,
     icon: '🌀',
-    benefit: '解锁引力附着（基础 4% 概率），落地后将同排两侧最近团团拉拢贴合。',
+    benefit: '解锁引力附着（基础 8% 概率），落地后将同排两侧最近团团拉拢贴合。',
     cost: '重力反转消耗 +1',
     eligible: () => true,
   },
@@ -803,8 +819,8 @@ const STATIC_CARDS = [
     rarity: 'legendary',
     max: 1,
     icon: '🎇',
-    benefit: '爆破附着落地爆炸后，追加一次十字二次爆破（每投限 1 次）。',
-    cost: '爆破附着自然概率 -2%（最低 2%）',
+    benefit: '爆破后沿十字四向追击 4 格内的首个残留目标，每投一次。',
+    cost: '爆破附着基础概率由 9% 降至 5%',
     eligible: (r, m) => m.attachRates.blast > 0,
   },
 
@@ -818,7 +834,7 @@ const STATIC_CARDS = [
     max: 1,
     icon: '🗜️',
     benefit: '随机移除 2 种常规伙伴（最低留 4 种），大幅提升凑三连与连击效率。',
-    cost: '永久禁用暂存槽',
+    cost: '永久禁用暂存，冰封率 +6 个百分点，落石概率增加',
     eligible: (r, m) => r.pool.length >= 6 && !m.allVertical,
   },
   {
@@ -841,7 +857,7 @@ const STATIC_CARDS = [
     contract: true,
     max: 1,
     icon: '🪐',
-    benefit: '重力反转消耗 -2（最低 1），反转自然消除得分 ×2.2 且发动回 1 能量。',
+    benefit: '反转减费 2，消除分 ×2.2，实付至少 2 点返 1 点。堆到 6 层时反转追击 2 格，每投限一次。',
     cost: '永久禁用清行技能',
     eligible: (r, m) => !m.allSkillsDisabled && !m.disabledSkills[1] && !m.disabledSkills[2],
   },
@@ -853,7 +869,7 @@ const STATIC_CARDS = [
     contract: true,
     max: 1,
     icon: '☄️',
-    benefit: '清行升级为清除 3 行且消耗 -1。',
+    benefit: '清行一次扫除 3 行，基础消耗改为 8 能量。',
     cost: '永久禁用换位与重力反转',
     eligible: (r, m) => !m.allSkillsDisabled && !m.disabledSkills[2] && !r.cards.includes('zero_g_domain'),
   },
@@ -1024,7 +1040,7 @@ const STATIC_CARDS = [
     max: 1,
     pet: 12,
     requires: ['pet_12', 'focused_vertical'],
-    benefit: '陈千语纵向四消或以上时，触发双剑交叉十字斩（每方向延伸 2 格，可碎冰毁岩）。',
+    benefit: '陈千语纵消累计 3 次触发十字斩，每个方向延伸 2 格。同波取最长一列，四连及以上计 2 次。',
     cost: '',
   },
   {
@@ -1070,7 +1086,7 @@ function makeInviteCard(petId) {
     pet: petId,
     invitePet: petId,
     contract: true,
-    benefit: '能量上限 +3、立刻恢复 4 能量、消除分加成 +30%' +
+    benefit: '能量上限 +3、恢复 4 能量、消除分 +30%，首次消除该伙伴额外触发一次追击' +
       (STATIC_BY_ID['pet_' + petId] ? '，并解锁「' + name + '」专属应援牌' : '。'),
     cost: '「' + name + '」加入发牌池（常规种类 +1）',
     eligible: (r) => standbyPets(r.pool).includes(petId),
@@ -1094,15 +1110,27 @@ function cardCount(cards, id) {
   return n;
 }
 
+// Gate late drafts by actual play, even if one cascade crosses several score thresholds.
+function draftGap(count) {
+  return count < 7 ? 0 : count < 9 ? 12 : count < 11 ? 16 : 20;
+}
+function pickTargets(r, id) {
+  if (id === 'slim_squad' || id === 'spotlight') return r.pool.slice();
+  if (id === 'focused_vertical') {
+    const trained = buildModifiers(r).verticalPets;
+    return r.pool.filter(p => p !== 12 && !trained.includes(p));
+  }
+  return [];
+}
 function nextDraftThreshold(draftCount, scale = 1) {
   let base;
   if (draftCount < DRAFT_THRESHOLDS.length) {
     base = DRAFT_THRESHOLDS[draftCount];
   } else {
-    // Endless milestones after 1500-pt victory: 1800, 2200, 2700, 3300, 4000...
+    // Endless milestones after 1500-pt victory: 1950, 2500, 3150, 3900, 4750...
     const k = draftCount - DRAFT_THRESHOLDS.length;
-    let score = 1800;
-    for (let i = 0; i < k; i++) score += Math.min(700, 400 + i * 100);
+    let score = 1950;
+    for (let i = 0; i < k; i++) score += Math.min(950, 550 + i * 100);
     base = score;
   }
   return Math.round(base * scale);
@@ -1172,8 +1200,8 @@ function buildModifiers(rogue) {
   if (has('nimble_swap')) c3 += 1;
   if (has('high_altitude')) c3 += 1;
   if (has('heat_sweep')) c3 -= 1;
-  if (has('double_sweep')) c3 += 2;
-  if (allInSweep) c3 -= 1;
+  if (!allInSweep && has('double_sweep')) c3 += 2;
+  if (allInSweep) c3 += 1;
 
   if (energyOverload) {
     c1 += 1;
@@ -1186,7 +1214,8 @@ function buildModifiers(rogue) {
   c3 = Math.max(1, c3);
 
   // Double sweep guarantees enough cap to fire; general safety clamps every enabled skill <= cap.
-  if (has('double_sweep') && !disabledSkills[2] && cap < c3) cap = Math.min(16, c3);
+  if ((allInSweep || has('double_sweep')) && !disabledSkills[2])
+    cap = Math.max(cap, Math.min(16, c3 - Number(energyOverload)));
   c1 = Math.min(cap, c1);
   c2 = Math.min(cap, c2);
   c3 = Math.min(cap, c3);
@@ -1225,6 +1254,7 @@ function buildModifiers(rogue) {
   const permafrostDomain = has('permafrost_domain');
   let iceRate = stageDef.iceRate;
   if (has('ice_contract')) iceRate = Math.max(iceRate, 0.14);
+  if (has('extreme_compress')) iceRate += 0.06;
   if (rogue.extraIce > 0) iceRate += rogue.extraIce;
   if (has('attach_frost')) iceRate = iceRate > 0 ? iceRate + 0.04 : 0.06;
   if (iceRate > 0) {
@@ -1241,9 +1271,9 @@ function buildModifiers(rogue) {
   // Special attachment rates normalized to shared 15% cap.
   const rawAttach = {
     blast: has('attach_blast') ? (has('secondary_ignition') ? 0.05 : 0.09) : 0,
-    lightning: has('attach_lightning') ? 0.09 : 0,
+    lightning: has('attach_lightning') ? 0.06 : 0,
     prism: has('attach_prism') ? 0.08 : 0,
-    frost: has('attach_frost') ? 0.09 : 0,
+    frost: has('attach_frost') ? 0.06 : 0,
     gravity: has('attach_gravity') ? 0.08 : 0,
   };
   const rawTotal = Object.values(rawAttach).reduce((a, b) => a + b, 0);
@@ -1283,7 +1313,7 @@ function buildModifiers(rogue) {
   scoreMult *= 1 + inviteCount * 0.3;
   if (has('full_bloom') && pool.length >= roster.squadLimit) scoreMult *= 1.25;
   if (has('minimalist')) scoreMult *= 2.2;
-  if (has('gambler_glass')) scoreMult *= 1.5;
+  if (has('gambler_glass')) scoreMult *= 1.3;
 
   const comboBonus =
     has('combo_resonate') && !has('gravity_echo') && !has('free_chain');
@@ -1301,6 +1331,7 @@ function buildModifiers(rogue) {
     signalJammed,
     gravityAnomaly,
     allVertical,
+    verticalCharges: allVertical ? (rogue.verticalCharges ?? 2) : 0,
     verticalPets,
     trainedVerticalPets,
     cap,
@@ -1325,11 +1356,12 @@ function buildModifiers(rogue) {
     totalAttachRate,
     overflowLimitMs,
     scoreMult,
+    tankSize: cnt('energy_tank') * 2,
     overflowEnergyToScore: has('super_cap') ? 5 : 0,
     longRunLayers: cnt('long_run'),
     doubleSalute: has('double_salute'),
     draftChoices: has('fate_four') ? 4 : 3,
-    thresholdScale: has('fate_four') ? 1.1 : 1,
+    thresholdScale: 1,
     singleMatchPenalty:
       (has('combo_resonate') ? 1 : 0) + (has('polar_storm') ? 1 : 0),
     // Pet upgrade powers (all 13 active characters)
@@ -1398,8 +1430,8 @@ function buildModifiers(rogue) {
     meltdownProtocol: has('meltdown_protocol'),
     lightningRange: stormProtocol ? 6 : 4,
     blastExpanded: has('meltdown_protocol'),
-    rockRisk: (stormProtocol ? 1 : 0) + (chainReaction ? 1 : 0),
-    rockCapBonus: stormProtocol ? 1 : 0,
+    rockRisk: (stormProtocol ? 1 : 0) + (chainReaction ? 1 : 0) + Number(has('extreme_compress')),
+    rockCapBonus: Number(stormProtocol) + Number(has('extreme_compress')),
     // Risk & shield
     bladeDance: has('blade_dance'),
     aegisShield: has('aegis_shield'),
@@ -1416,7 +1448,7 @@ function previewChanges(rogue, id) {
   if (card.invitePet) next.pool.push(card.invitePet);
   if (id === 'slim_squad') next.pool.pop(); // Only pool size affects the figures below.
   if (id === 'extreme_compress') while (next.pool.length > 4 && next.pool.length > rogue.pool.length - 2) next.pool.pop();
-  if (['gambler_glass', 'wild_contract', 'pet_9', 'global_vertical'].includes(id)) {
+  if (['rewrite', 'gambler_glass', 'wild_contract', 'pet_9', 'global_vertical'].includes(id)) {
     const standby = standbyPets(next.pool)[0];
     if (standby) next.pool.push(standby);
     else if (id === 'pet_9') next.extraRedPenaltyMs = (next.extraRedPenaltyMs || 0) + 500;
@@ -1439,7 +1471,7 @@ function previewChanges(rogue, id) {
   compare('冰封', Math.round(before.iceRate * 100), Math.round(after.iceRate * 100), '%');
   compare('附着', Math.round(before.totalAttachRate * 100), Math.round(after.totalAttachRate * 100), '%');
   compare('倍率', +before.scoreMult.toFixed(2), +after.scoreMult.toFixed(2), ' 倍');
-  if (id === 'global_vertical' && !before.allVertical) changes.push('纵消 全局开启');
+  if (id === 'global_vertical' && !before.allVertical) changes.push('全局纵消 2/2 · 横消补充');
   if (id === 'focused_vertical') changes.push('纵消 +1 伙伴');
   if (id === 'extreme_compress') changes.push('暂存 禁用');
   if (card.isEvolution) changes.push('✨ 传奇进化');
@@ -1657,7 +1689,7 @@ function describeActiveSummary(rogue) {
       ? '技能已禁用'
       : '消耗 ' + m.costs.map((c, i) => (m.disabledSkills[i] ? '禁' : c)).join('/'),
   );
-  if (m.allVertical) items.push('全局纵消');
+  if (m.allVertical) items.push('全局纵消 ' + m.verticalCharges + '/2');
   else if (m.verticalPets.length)
     items.push('纵消 ' + m.verticalPets.map((p) => PET_NAMES[p]).join('/'));
   if (m.totalAttachRate > 0) items.push('附着 ' + Math.round(m.totalAttachRate * 100) + '%');
@@ -1699,6 +1731,7 @@ const OrbiRogue = {
   isInviteId,
   makeInviteCard,
   cardCount,
+  draftGap, pickTargets,
   nextDraftThreshold,
   isContractRound,
   buildModifiers,

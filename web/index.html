@@ -244,7 +244,9 @@
             <em id="blitzDelta" hidden></em>
           </div>
           <div id="rogueBar" class="rogueBar" hidden>
+            <div id="rogueStatus" class="rogueStatus" hidden></div>
             <div class="rogueMain">
+              <span id="verticalMeter" hidden></span>
               <span id="rogueStage" class="rogueStage" hidden></span>
               <span id="rogueGoal" class="rogueGoal"></span>
               <span id="rogueEvent" class="rogueEvent" hidden></span>
@@ -252,7 +254,7 @@
             </div>
             <button id="deckBtn" class="deckBtn" title="查看已选卡组与词条" aria-label="查看本局卡组">
               <svg><use href="#cards" /></svg>
-              <span>卡组</span>
+              <span id="deckLabel">卡组</span>
               <b id="deckCount">0</b>
             </button>
           </div>
@@ -264,9 +266,8 @@
             ></canvas>
             <div id="stageBanner" class="stageBanner" role="status" hidden></div>
             <div id="evoOverlay" class="evoOverlay" role="status" hidden></div>
-            <div id="rogueStatus" class="rogueStatus" hidden></div>
             <div id="cancelCue" role="status" hidden>已取消投放</div>
-            <div id="cardBonus" role="status" hidden></div>
+
             <div id="combo" aria-live="polite"></div>
           </div>
           <aside>
@@ -283,6 +284,10 @@
                     <img id="holdImg" alt="暂存的山团团" hidden />
                     <em id="holdEmpty">空</em>
                   </div>
+                </button>
+                <button id="holdB" class="holdCard" title="暂存槽 B（快捷键 V）" aria-label="暂存槽 B" hidden>
+                  <span class="slotHead">暂存 B <kbd>V</kbd></span>
+                  <div class="nextWrap holdWrap"><img id="holdBImg" alt="" hidden /><em id="holdBEmpty">空</em></div>
                 </button>
                 <div class="preview">
                   <span class="slotHead">下一只</span>
@@ -338,7 +343,10 @@
               </button>
             </div>
           </aside>
-          <div id="hint" role="status"></div>
+          <div id="noticeRail">
+            <div id="hint" role="status"></div>
+            <div id="cardBonus" role="status" hidden></div>
+          </div>
         </div>
       </section>
       <div id="toast" role="status" hidden></div>
@@ -431,13 +439,20 @@
               <div id="draftCards" class="draftCards" role="group" aria-label="点开查看并预选"></div>
               <div id="draftDetail" aria-live="polite"></div>
             </div>
+            <section id="targetPanel" hidden>
+              <b id="targetTitle"></b>
+              <p id="targetNote"></p>
+              <div id="targetGrid" class="petChoices"></div>
+            </section>
             <div class="draftActions">
+              <button id="targetBack" class="minor" hidden>返回选牌</button>
               <button id="rerollBtn" class="minor">重抽</button>
               <button id="draftDeckBtn" class="minor">查看卡组</button>
               <button id="confirmCard" disabled>请先选一张牌</button>
             </div>
           </div>
           <div id="deckPanel" hidden>
+            <div id="activeCards" hidden></div>
             <details id="deckStats">
               <summary>查看阵容与当前加成</summary>
               <div id="deckArchetype" class="deckArchetype" hidden></div>
@@ -585,6 +600,7 @@
     <script src="./src/pets.js"></script>
     <script src="./src/roguelike.js"></script>
     <script src="./src/board.js"></script>
+    <script src="./src/card-effects.js"></script>
     <script src="./src/game.js"></script>
     <script src="./src/achievements.js"></script>
     <script src="./src/voices.js"></script>

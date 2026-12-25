@@ -85,15 +85,7 @@ function makeBotRng(seed) {
   };
 }
 
-function matchPolicyOf(rogue) {
-  if (!rogue) return { allVertical: false, verticalPets: [] };
-  const trained = rogue.trainedVerticalPets || [];
-  const vp = rogue.pool && rogue.pool.includes(12) ? [12, ...trained] : trained.slice();
-  return {
-    allVertical: !!(rogue.cards && rogue.cards.includes('global_vertical')),
-    verticalPets: vp,
-  };
-}
+const { matchPolicy: matchPolicyOf } = require('../src/game.js');
 
 function boardStats(board, cols, up) {
   const heights = new Array(cols).fill(0);
@@ -383,7 +375,7 @@ function evalDropCol(g, col, pieceType, pieceFrozen, pieceAttach, profile, polic
     score += countPotential(sim.b, cols, policy, up) * (profile.name === 'expert' ? 0.95 : 0.7);
   }
   // Reward vertical stacking for Chen Qianyu / vertical-capable pets
-  if (policy.verticalPets.includes(pieceType) && sim.cleared === 0) {
+  if ((policy.verticalPets.includes(pieceType) || (policy.allVertical && policy.stack)) && sim.cleared === 0) {
     const belowR = up ? rPos - 1 : rPos + 1;
     if (belowR >= 0 && belowR < ROWS && g.board[belowR * cols + col] === pieceType) score += 7.2;
   }
@@ -476,9 +468,27 @@ const SURVIVAL_CARDS = new Set([
   'evo_4', 'evo_7', 'evo_8', 'evo_11', 'energy_tank', 'slim_squad', 'extreme_compress',
 ]);
 
+// Same expert planner for all builds. Bias drafts, without forcing the offers.
+const BUILD_PICKS = {
+  horizontal: ['long_run','double_salute','combo_score','combo_resonate','wild_contract','wild_bridge'],
+  blast: ['attach_blast','secondary_ignition','meltdown_protocol','chain_reaction','pet_3'],
+  ice: ['ice_contract','brittle_ice','thermal_rec','flame_ripple','permafrost_domain','pet_3','pet_5','pet_10'],
+  flip: ['zero_g_party','gravity_echo','zero_g_domain','pet_8','energy_tank','free_chain'],
+};
 function scoreCardForStrategy(rogue, id, strategy, rng) {
   const c = OrbiRogue.getCard(id);
   if (!c) return 0;
+  if (BUILD_PICKS[strategy]) {
+    if (BUILD_PICKS[strategy].includes(id)) return 24;
+    if (id === 'global_vertical' || id === 'focused_vertical') return -10;
+    strategy = 'meta';
+  }
+  if (strategy === 'vertical') {
+    if (id === 'global_vertical') return 100;
+    if (id === 'focused_vertical' || id === 'pet_12') return 24;
+    if (id === 'slim_squad' || id === 'extreme_compress') return -10;
+    strategy = 'meta';
+  }
   if (strategy === 'random') return rng() * 10;
 
   const analysis = OrbiRogue.analyzeBuild(rogue);
@@ -530,7 +540,10 @@ function chooseDraft(g, strategy, rng) {
     ranked = scoreOffer(g.rogue.offer);
   }
   const picked = ranked[0]?.id || r.offer[0];
-  if (picked) g.chooseCard(picked);
+  if (picked) {
+    const choices = OrbiRogue.pickTargets(r, picked);
+    g.chooseCard(picked, choices.length ? choices[Math.floor(rng() * choices.length)] : undefined);
+  }
 }
 
 function runGame(seed, profileName = 'casual', draftStrategy = null, opts = {}) {
@@ -546,7 +559,9 @@ function runGame(seed, profileName = 'casual', draftStrategy = null, opts = {}) 
   let curAutoWaves = 0;
   const roleProcsByPet = {};
 
+  const draftDrops = [];
   const g = new OrbiGame((name, val) => {
+    if (name === 'cardPicked') draftDrops.push(g.drops);
     if (name === 'draft' && firstDraftDrop < 0) firstDraftDrop = g.drops;
     if (name === 'roleEffect' && val) {
       let pid = Number.isInteger(val.pet) ? val.pet : 0;
@@ -599,6 +614,7 @@ function runGame(seed, profileName = 'casual', draftStrategy = null, opts = {}) 
 
     const mod = g.settings.rogue;
     const policy = matchPolicyOf(g.rogue);
+    policy.stack = strat === 'vertical';
     const st = boardStats(g.board, g.cols, !!g.baseGravityUp);
     curAutoWaves = 0;
 
@@ -740,6 +756,7 @@ function runGame(seed, profileName = 'casual', draftStrategy = null, opts = {}) 
     points: g.points,
     drops: g.drops,
     highestCombo: g.highest,
+    draftDrops,
     firstDraftDrop,
     draftsCount: g.rogue?.draftCount || 0,
     finalStage: g.rogue?.stage || 0,
@@ -995,6 +1012,35 @@ async function main() {
   }
 
   const t0 = performance.now();
+  if (args.includes('--pace')) {
+    const gaps = [];
+    let wins = 0, picks = 0;
+    for (let i = 0; i < opt.games; i++) {
+      const result = runGame(opt.seedStart + i, 'expert');
+      const d = result.draftDrops;
+      for (let j = 7; j < d.length; j++) gaps.push(d[j] - d[j - 1]);
+      if (result.won) { wins++; picks += d.length; }
+    }
+    gaps.sort((a,b)=>a-b);
+    const mid = Math.floor(gaps.length / 2);
+    console.log('Confirmed late drafts', { intervals:gaps.length, min:gaps[0],
+      median:gaps.length ? (gaps[mid] + gaps[Math.floor((gaps.length-1)/2)])/2 : null,
+      mean:gaps.length ? gaps.reduce((sum,n)=>sum+n,0)/gaps.length : null,
+      consecutive:gaps.filter(n=>n===0).length, wins, picksPerWin:wins ? picks/wins : null });
+    return;
+  }
+  if (args.includes('--builds')) {
+    for (const strategy of ['vertical', ...Object.keys(BUILD_PICKS)]) {
+      const s = await runBatchParallel('expert', opt.games, opt.seedStart, strategy, opt.workers);
+      console.log(strategy, { games: opt.games, win: s.winRate, drops: s.avgDrops, draftsW: s.avgDraftsWin, stalled: s.stalled });
+    }
+    return;
+  }
+  if (args.includes('--vertical')) {
+    const s = await runBatchParallel('expert', opt.games, opt.seedStart, 'vertical', opt.workers);
+    console.log('Vertical priority', { games: opt.games, win: s.winRate, drops: s.avgDrops, stalled: s.stalled });
+    return;
+  }
   if (opt.compareDrafts) {
     console.log(`Comparing draft strategies on skilled bot (games=${opt.games}, seedStart=${opt.seedStart})...`);
     const out = {};

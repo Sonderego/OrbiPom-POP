@@ -195,7 +195,9 @@ function showEvoOverlay(card) {
   if (!card || prefs.animLevel === 'minimal') return;
   const el = $('evoOverlay');
   if (!el) return;
-  const reqNames = (card.requires || []).map((id) => OrbiRogue.getCard(id)?.name || id);
+  const requirements = card.altRequires?.every(id => g.rogue.cards.includes(id)) ? card.altRequires : card.requires || [];
+  const reqNames = requirements.map(id => OrbiRogue.getCard(id)?.name || id);
+  el.style.setProperty('--evo-time', (reduced.matches ? 900 : vfxDuration(2400)) + 'ms');
   el.replaceChildren();
   const boxEl = document.createElement('div');
   boxEl.className = 'evoCardBox';
@@ -211,7 +213,8 @@ function showEvoOverlay(card) {
         ins.append(plus);
       }
       const sp = document.createElement('span');
-      sp.textContent = n;
+      const part = OrbiRogue.getCard(requirements[idx]);
+      sp.append(cardArtNode(part), n);
       ins.append(sp);
     });
     boxEl.append(badge, ins);
@@ -224,7 +227,10 @@ function showEvoOverlay(card) {
   const sub = document.createElement('div');
   sub.className = 'evoSub';
   sub.textContent = card.benefit || '';
-  boxEl.append(title, sub);
+  const portrait = pets[card.pet].cloneNode();
+  portrait.className = 'evoPortrait';
+  portrait.alt = '';
+  boxEl.append(portrait, title, sub);
   el.append(boxEl);
   el.hidden = false;
   el.style.animation = 'none';
@@ -235,7 +241,8 @@ function showEvoOverlay(card) {
   clearTimeout(evoOverlayTimer);
   evoOverlayTimer = setTimeout(() => {
     el.hidden = true;
-  }, vfxDuration(2400));
+  }, reduced.matches ? 900 : vfxDuration(2400));
+  el.onclick = () => { el.hidden = true; clearTimeout(evoOverlayTimer); };
 }
 let historyTab = 'all';
 let finalRecord,
@@ -515,7 +522,7 @@ const modeIntro = {
   daily: '每天北京时间零点换一副牌。今天所有人的出场顺序相同。',
   blitz: '120 秒内尽量多拿分，开局有 3 能量。连消 2、3、4 波以上分别加 2、4、6 秒，最多存 120 秒。',
   classic: '沿用 Nexys A7 的 8 列棋盘、5 种伙伴。每只 1 分，能量上限 7，没有暂存和连击加分。',
-  rogue: '从 12 位伙伴中随机选 5 位开局（含天生能力、专属强化与传奇进化）。20 分首次选牌，共 12 轮，1500 分通关解锁无尽。',
+  rogue: '从 12 位伙伴中随机选 5 位开局（含天生能力、专属强化与传奇进化）。20 分首次选牌，通关前最多 12 轮，1500 分通关解锁无尽。',
 };
 function updateDailyMeta() {
   const mode = activeMode();
@@ -559,6 +566,9 @@ function renderHelp() {
   const classic = mode === 'classic';
   for (const section of $('helpPanel').querySelectorAll('details')) section.open = false;
   $('modeRule').textContent = modeIntro[mode];
+  $('helpPanel').querySelector('.matchRule').textContent = rogue
+    ? '同排 3 只起消。上下有剑形箭头的伙伴也能竖消，斜排不消。'
+    : '横排相同 3 只起消，竖排、斜排不消。';
   const seconds = cfg.overflowLimitMs / 1000;
   $('rescueRule').textContent =
     '同列堆到第 8 只就会超线。你有 ' + seconds + ' 秒让所有列降到 7 只以下。' +
@@ -574,7 +584,7 @@ function renderHelp() {
   const skillsInfo = [
     ['换位', '依次点选两只或将一只拖到另一只上。再按换位取消。'],
     ['重力反转', g.baseGravityUp ? '重力异常中：临时向下压实并检查消除，结束后回到向上。' : '全盘上浮，在顶部消除，落回后再检查一次。'],
-    [g.baseGravityUp ? '清顶行' : '清底行', '直接移除承重侧' + ((cfg.rogue || cfg).clearRowsCount === 2 ? '两行' : '一行') + '，只计分，不提供基础充能。'],
+    [g.baseGravityUp ? '清顶行' : '清底行', '直接移除承重侧' + (['', '一行', '两行', '三行'][(cfg.rogue || cfg).clearRowsCount || 1]) + '，只计分，不提供基础充能。'],
   ];
   skillsInfo.forEach(([name, desc], i) => {
     if (cfg.disabledSkills[i]) return;
@@ -589,7 +599,7 @@ function renderHelp() {
   if (classic) {
     $('advancedRule').textContent = '本模式源自 Nexys A7-100T FPGA 课程作品。可在首页或暂停菜单打开 VGA 复古视效，给棋盘加上扫描线和像素边框。';
   } else if (rogue) {
-    $('advancedRule').textContent = '13 位角色均有天生能力与专属强化牌。陈千语天生支持纵消；「定向训练」可再赋予最多 2 位伙伴，「纵向突破」开放全局纵消（交叉只算一次）。环境随分数与投放次数升阶（Ⅰ~Ⅶ），引入冰封、岩石（相邻自然消除 2 次碎裂，技能/爆炸瞬碎）与 6 种预告事件；重力异常期间持续向上投放 5 次，红线翻至底部。';
+    $('advancedRule').textContent = '陈千语与「定向训练」伙伴始终可纵消。「纵向突破」另提供 2 次全局纵消，每波用 1 次，横消补 1 次。用尽后，普通竖三连会等到横消补充后再结算。横竖交叉只计一次。过载起，环境事件提前 3 投预告。金色箭头列将从底部升起岩石，可通过相邻消除两次或直接攻击击碎。重力异常持续 5 投，改为向上投放，红线在下。第 8 轮起还需满足投放间隔，依次为 12、12、16、16、20 投。分数不会清零。卡组⁺表示主动卡可用，点开卡组即可操作。';
   } else {
     const [a, b, c, d] = cfg.milestones;
     $('advancedRule').textContent =
@@ -601,6 +611,7 @@ function renderHelp() {
   }
   $('keyRule').textContent = '← → 或 A / D 选列，空格或回车投放。' +
     (cfg.hold ? 'C 或 Shift 暂存。' : '') +
+    ((cfg.rogue || cfg).holdMeltsIce ? 'V 操作暂存槽 B。' : '') +
     (cfg.disabledSkills.every(Boolean) ? '' : '1–3 使用技能。换位时用方向键选格，空格确认，Esc 取消。') +
     'P 暂停，暂停时按 R 重开。';
 }
@@ -824,6 +835,16 @@ function syncRogueBar() {
         ' 分';
     goalEl.classList.toggle('contract-next', !r.endless && nextContract);
   }
+  const wait = (r.draftReadyDrop || 0) - g.drops;
+  if (wait > 0 && (r.won || r.nextDraftAt < OrbiRogue.ROGUE_WIN_SCORE)) {
+    const left = Math.max(0, r.nextDraftAt - g.points);
+    goalEl.textContent = (nextContract ? '契约' : '选牌') + ' · ' + (left ? left + '分 / ' : '') + wait + '投';
+    goalEl.title = '分数和投放次数都达成后开启选牌';
+  } else goalEl.title = '';
+  const ready = (r.cards.includes('dispatch') && !r.dispatchWait && g.energy) ||
+    (r.cards.includes('rewrite') && !r.rewriteWait && g.current !== 9);
+  $('deckBtn').classList.toggle('ready', !!ready);
+  $('deckLabel').textContent = ready ? '卡组⁺' : '卡组';
   const squadEl = $('rogueSquad');
   const squadKey = r.pool.join(',') + '|' + (m.spotlightPet || 0) + '|' + (m.wild ? 1 : 0);
   if (squadEl.dataset.key !== squadKey) {
@@ -846,11 +867,17 @@ function syncRogueBar() {
       squadEl.append(img);
     }
   }
+  const meter = $('verticalMeter');
+  meter.hidden = !m.allVertical;
+  meter.textContent = '纵消 ' + m.verticalCharges + '/2';
+  meter.classList.toggle('empty', !m.verticalCharges);
+  meter.title = '全局纵消每波用 1 次，横消补 1 次。专属纵消不消耗次数。';
   const stageEl = $('rogueStage');
   stageEl.hidden = false;
   stageEl.textContent = m.stageDef.roman + ' ' + m.stageDef.name;
   stageEl.title = m.stageDef.desc;
   const evEl = $('rogueEvent');
+  bar.classList.toggle('has-event', !!(r.activeEvent || r.telegraph));
   if (r.activeEvent) {
     const meta = OrbiRogue.ENV_EVENTS[r.activeEvent.type];
     evEl.hidden = false;
@@ -876,6 +903,8 @@ function syncRogueBar() {
   }
   const always = prefs.abilityBarMode === 'always';
   const chips = [];
+  if (m.evo12) chips.push({ text: '⚔ 冽风霜 ' + (r.evo12VertCount || 0) + '/3' });
+  if (m.skillTempo && (always || r.tempoUses)) chips.push({ text: '♫ 节拍 ' + (r.tempoUses || 0) + '/3' });
   if (r.linuoSingDrops > 0) {
     chips.push({ text: '🎵 演唱 ' + r.linuoSingDrops + '投 · 回能' + r.linuoSingWaves + (r.linuoRescueReady ? ' · 救场+2s' : ''), cls: 'singing' });
   }
@@ -887,6 +916,14 @@ function syncRogueBar() {
   if (r.pool.includes(11) && !(r.linuoSingDrops > 0) && (r.linuoNotes > 0 || always)) chips.push({ text: '🎵 音符 ' + (r.linuoNotes || 0) + '/2' });
   if (m.evo6 && ((r.jueSwitchCount || 0) > 0 || always)) chips.push({ text: '☯ 破晦 ' + (r.jueSwitchCount || 0) + '/3' });
   if (m.evo4 && (r.evo4Cooldown || 0) > 0) chips.push({ text: '🌊 救场冷却 ' + r.evo4Cooldown + '投' });
+  if (r.tempoReady) chips.unshift({text:'节拍强化就绪'});
+  if (r.bank) chips.push({text:'储能 ' + r.bank + '/' + m.tankSize});
+  if (r.voltage) chips.push({text:'电容 ' + r.voltage + '/4'});
+  if (r.resonance) chips.push({text:'共振 ' + r.resonance + '/3'});
+  if (r.bloom?.length) chips.push({text:'百花 ' + r.bloom.length + '/3'});
+  if (r.weave) chips.push({text:'协同 1/2'});
+  if (m.aegisShield) chips.push({text:r.shield ? '护盾就绪' : '修复 ' + (r.shieldProgress || 0) + '/4'});
+  if (r.cards.includes('gambler_glass')) chips.push({text:'沙漏 ' + (12 - (r.glassTurns || 0)) + '投'});
   const shown = statusExpanded ? chips : chips.slice(0, 3);
   stEl.hidden = !chips.length;
   stEl.replaceChildren();
@@ -968,6 +1005,7 @@ const CODEX_CARD_FILTERS = [
   ['pet', '角色'],
   ['mech', '机制'],
   ['contract', '契约'],
+  ['invite', '增援'],
   ['evo', '进化'],
   ['unseen', '未发现'],
 ];
@@ -1034,14 +1072,24 @@ function renderCodex() {
         const desc = document.createElement('div');
         desc.className = 'codexPetDesc';
         desc.textContent = st.seen
-          ? '天生「' + ab.baseName + '」：' + ab.baseDesc + ' · 专属「' + ab.upgradeName + '」'
+          ? '天生「' + ab.baseName + '」' + ab.baseDesc + ' · 专属「' + ab.upgradeName + '」' + ab.upgradeDesc
           : '基础与专属能力将在相遇后记录。';
         card.append(desc);
+        if (st.seen) {
+          const evo = OrbiRogue.getCard('evo_' + pet.id);
+          const route = document.createElement('details');
+          route.className = 'codexRoute';
+          const label = document.createElement('summary');
+          label.textContent = '进化 · ' + evo.name.split(' · ').pop();
+          const recipe = OrbiRogue.cardSynergies({cards:[]}, evo.id).recipeLine;
+          route.append(label, recipe, document.createElement('br'), evo.benefit);
+          card.append(route);
+        }
       }
 
       const stats = document.createElement('div');
       stats.className = 'codexPetStats';
-      for (const line of ['消除 ' + st.cleared, '触发 ' + st.ults, '最高 ' + st.bestRunScore, '通关 ' + st.wins]) {
+      for (const line of ['消除 ' + st.cleared, '触发 ' + st.triggers, '大招 ' + st.ults, '通关 ' + st.wins, '单局贡献 ' + st.contribution, '最高局分 ' + st.bestRunScore]) {
         const sp = document.createElement('span');
         sp.textContent = line;
         stats.append(sp);
@@ -1074,16 +1122,17 @@ function renderCodex() {
   } else if (codexTab === 'cards') {
     const grid = document.createElement('div');
     grid.className = 'codexCardGrid';
-    for (const c of OrbiRogue.STATIC_CARDS) {
+    for (const c of OrbiCodex.catalog) {
       const st = codexState.cards[c.id] || { seen: false, picked: 0, wins: 0 };
       const isEvo = !!c.isEvolution;
-      const isContract = c.cat === 'contract' || !!c.isContract;
+      const isContract = !!c.contract;
       if (codexCardFilter === 'unseen' && st.seen) continue;
       if (codexCardFilter === 'evo' && !isEvo) continue;
-      if (codexCardFilter === 'contract' && !isContract) continue;
+      if (codexCardFilter === 'contract' && (!isContract || c.invitePet)) continue;
+      if (codexCardFilter === 'invite' && !c.invitePet) continue;
       if (codexCardFilter === 'pet' && c.cat !== 'pet') continue;
       if (codexCardFilter === 'core' && !['core', 'squad', 'wild'].includes(c.cat)) continue;
-      if (codexCardFilter === 'mech' && !['ice', 'skill', 'attach', 'mech', 'combo'].includes(c.cat)) continue;
+      if (codexCardFilter === 'mech' && !['ice', 'skill', 'attach', 'mech', 'combo', 'vertical'].includes(c.cat)) continue;
 
       const el = document.createElement('div');
       el.className = 'codexMiniCard' + (st.seen ? '' : ' locked') + (isEvo ? ' is-evo' : '');
@@ -1093,11 +1142,16 @@ function renderCodex() {
       p.textContent = st.seen || isEvo ? c.benefit : '在零号委托选牌中遇见后解锁。';
       const foot = document.createElement('small');
       if (isEvo && c.requires?.length) {
-        const reqNames = c.requires.map((rid) => OrbiRogue.getCard(rid)?.name || rid).join('＋');
-        foot.textContent = '合成：' + reqNames + (st.seen ? ' · 选取 ' + st.picked + ' · 通关 ' + st.wins : '');
+        foot.textContent = OrbiRogue.cardSynergies({cards:[]}, c.id).recipeLine + (st.seen ? ' · 选取 ' + st.picked + ' · 通关 ' + st.wins : '');
       } else {
         foot.textContent = '选取 ' + st.picked + ' 次 · 通关 ' + st.wins + ' 次';
       }
+      if (st.seen && c.cost) p.textContent += ' 代价 · ' + c.cost;
+      if (st.maxLevel) foot.textContent += ' · 最高 ' + st.maxLevel + '/' + c.max + ' 级';
+      const links = OrbiRogue.EVOLUTION_CARDS.flatMap(e => [e.requires, e.altRequires]
+        .filter(ids => ids?.includes(c.id))
+        .map(ids => ids.filter(id => id !== c.id).map(id => OrbiRogue.getCard(id).name).join('＋') + ' → ' + e.name.split(' · ').pop()));
+      if (st.seen && links.length) foot.textContent += ' · 搭配 ' + links.join('、');
       el.append(title, p, foot);
       grid.append(el);
     }
@@ -1149,7 +1203,7 @@ function fillCardDetail(container, id) {
   }
 }
 function fitDraft() {
-  if (dialogType !== 'draft' || !modal.open) return;
+  if (dialogType !== 'draft' || !modal.open || !$('targetPanel').hidden) return;
   const panel = $('draftPanel');
   const list = $('draftCards');
   const banner = $('draftBanner');
@@ -1175,6 +1229,51 @@ function fitDraft() {
   }
 }
 window.addEventListener('resize', fitDraft);
+function showPartners(container, ids, onPick) {
+  container.replaceChildren();
+  for (const id of ids) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.partner = id;
+    b.setAttribute('aria-pressed', 'false');
+    const img = pets[id].cloneNode();
+    img.alt = '';
+    b.append(img, petNames[id]);
+    b.onclick = () => {
+      for (const tile of container.children) tile.setAttribute('aria-pressed', String(tile === b));
+      sound('tap');
+      onPick(id);
+    };
+    container.append(b);
+  }
+}
+let pendingTarget = null;
+function targetStep(show) {
+  pendingTarget = null;
+  $('targetPanel').hidden = $('targetBack').hidden = !show;
+  $('draftSettings').hidden = $('draftDeckBtn').hidden = $('rerollBtn').hidden = show;
+  $('draftPanel').querySelector('.draftBody').hidden = show;
+  if (!show) return;
+  const card = OrbiRogue.getCard(pendingCard);
+  const label = { slim_squad:'移出', spotlight:'聚焦', focused_vertical:'训练' }[card.id];
+  $('draftBanner').textContent = card.name + ' · 选择伙伴';
+  $('targetTitle').textContent = '选择要' + label + '的伙伴';
+  $('targetNote').textContent = card.benefit + ' ' + card.cost;
+  const ok = $('confirmCard');
+  ok.disabled = true;
+  ok.textContent = '请先选择伙伴';
+  showPartners($('targetGrid'), OrbiRogue.pickTargets(g.rogue, card.id), id => {
+    pendingTarget = id;
+    ok.disabled = false;
+    ok.textContent = '确认' + label + ' · ' + petNames[id];
+    if (card.id === 'slim_squad') {
+      const bound = g.rogue.cards.map(OrbiRogue.getCard).filter(c => c.pet === id && !c.invitePet);
+      $('targetNote').textContent = bound.length ? '移出后将失去该伙伴的后续发牌，影响 ' + bound.map(c=>c.name).join('、') : card.benefit;
+    }
+  });
+  $('targetBack').focus({ preventScroll:true });
+}
+$('targetBack').onclick = () => { targetStep(false); previewCard(pendingCard); fitDraft(); };
 function previewCard(id) {
   pendingCard = id;
   for (const button of $('draftCards').children) {
@@ -1191,18 +1290,29 @@ function previewCard(id) {
   }
   const confirm = $('confirmCard');
   confirm.disabled = !id;
+  if (OrbiRogue.pickTargets(g.rogue, id).length) {
+    confirm.textContent = '下一步 · 选择伙伴';
+    return;
+  }
   confirm.textContent = id ? '确认选择 · ' + OrbiRogue.getCard(id).name : '请先选一张牌';
 }
 $('confirmCard').onclick = () => {
   if (dialogType !== 'draft' || !pendingCard || draftOffer !== g.rogue?.offer) return;
   awaken();
   const id = pendingCard;
+  if ($('targetPanel').hidden && OrbiRogue.pickTargets(g.rogue, id).length) {
+    targetStep(true);
+    return;
+  }
+  const target = pendingTarget;
+  targetStep(false);
   previewCard(null);
-  g.chooseCard(id);
+  g.chooseCard(id, target);
 };
 function renderDraft(meta = null) {
   if (!g.rogue || !g.rogue.offer) return;
   const r = g.rogue;
+  targetStep(false);
   const round = meta?.round || r.draftCount + 1;
   const isContract = !!r.offerIsContract;
   if (draftOffer !== r.offer) {
@@ -1281,10 +1391,63 @@ function renderDraft(meta = null) {
   rerollBtn.disabled = r.rerolls <= 0;
   $('draftDeckBtn').textContent = '卡组 (' + r.cards.length + ')';
 }
+function renderActiveCards(r) {
+  const panel = $('activeCards');
+  panel.replaceChildren();
+  for (const id of ['rewrite','dispatch']) {
+    if (!r.cards.includes(id)) continue;
+    const card = OrbiRogue.getCard(id);
+    const wait = r[id + 'Wait'] || 0;
+    const rewrite = id === 'rewrite';
+    const reason = wait ? '还需 ' + wait + ' 投' : g.phase !== 'aim' ? '投放前使用' :
+      rewrite && g.current === 9 ? '管理员不可改写' : !rewrite && !g.energy ? '需要 1 能量' : '';
+    const open = document.createElement('button');
+    open.className = 'minor activeToggle';
+    open.disabled = !!reason;
+    open.textContent = card.name + ' · ' + (reason || (rewrite ? '指定伙伴' : '换成下一只'));
+    const choices = document.createElement('div');
+    choices.className = 'petChoices';
+    choices.hidden = true;
+    const ok = document.createElement('button');
+    ok.className = 'minor activeConfirm';
+    ok.hidden = true;
+    let selected;
+    open.onclick = () => {
+      if (open.getAttribute('aria-expanded') === 'true') {
+        open.setAttribute('aria-expanded', 'false');
+        ok.hidden = choices.hidden = true;
+        return;
+      }
+      for (const button of panel.querySelectorAll('.activeToggle[aria-expanded=true]')) button.click();
+      open.setAttribute('aria-expanded', 'true');
+      if (rewrite) {
+        choices.hidden = false;
+        showPartners(choices, r.pool.filter(p => p !== g.current), p => {
+          selected = p;
+          ok.hidden = false;
+          ok.textContent = '确认改为' + petNames[p];
+        });
+      } else {
+        ok.hidden = false;
+        ok.textContent = '消耗 1 能量，丢弃当前手牌';
+      }
+    };
+    ok.onclick = () => {
+      if (g.useCard(id, selected)) {
+        sound('cardPick');
+        hideAll();
+        saveCheckpoint();
+      }
+    };
+    panel.append(open, choices, ok);
+  }
+  panel.hidden = !panel.children.length;
+}
 function renderDeck() {
   if (!g.rogue) return;
   const r = g.rogue;
   const m = g.settings.rogue;
+  renderActiveCards(r);
   const squad = $('deckSquad');
   squad.replaceChildren();
   for (const p of r.pool) {
@@ -1346,20 +1509,29 @@ function renderDeck() {
     evoEl.append(div);
   }
   const cList = [];
+  if (r.bank) cList.push('储能 ' + r.bank + '/' + m.tankSize);
+  if (r.voltage) cList.push('电容 ' + r.voltage + '/4');
   if (r.linuoSingDrops > 0) cList.push('🎵 演唱剩 ' + r.linuoSingDrops + ' 投（回能' + r.linuoSingWaves + (r.linuoRescueReady ? ' · 救场+2s' : '') + '）');
   if (r.freeSwap) cList.push('🖌 下次换位免费');
   if (r.freeFlip) cList.push('🌪 下次反转免费');
   if (m.freeChain && !r.freeSkill) cList.push('连携 ' + r.comboChainCount + '/3');
   if (m.spotlightPet) cList.push('焦点 · ' + petNames[m.spotlightPet]);
   if (r.shield > 0) cList.push('🛡️ 应急护盾就绪');
+  else if (m.aegisShield) cList.push('护盾修复 ' + (r.shieldProgress || 0) + '/4');
+  if (r.weave) cList.push('协同 1/2');
+  if (r.resonance) cList.push('共振 ' + r.resonance + '/3');
+  if (r.bloom?.length) cList.push('百花 ' + r.bloom.map(id => petNames[id]).join(' → '));
+  if (r.tempoReady) cList.push('下一次技能追加追踪弹');
+  if (r.draftReadyDrop > g.drops && (r.won || r.nextDraftAt < OrbiRogue.ROGUE_WIN_SCORE))
+    cList.push('距选牌还需 ' + Math.max(0,r.nextDraftAt - g.points) + ' 分、' + (r.draftReadyDrop - g.drops) + ' 投');
   if (r.freeSkill) cList.push('🔗 下次技能免费');
   if (r.nextSkillDiscount > 0) cList.push('🖌 下次技能 -1⚡');
   if (m.pet3) cList.push('🔥 黄昏 ' + (r.laevCount || 0) + '/6');
   if (r.pool.includes(7)) cList.push('⚡ 青霆剑 ' + (r.swords || 0) + '/3');
   if (r.pool.includes(10)) cList.push('❄️ 寒意 ' + (r.bieliChill || 0) + '/3');
   if (r.pool.includes(11) && !(r.linuoSingDrops > 0)) cList.push('🎵 音符 ' + (r.linuoNotes || 0) + '/2');
-  if (m.allVertical) cList.push('⚔️ 全局纵消已开启');
-  else if (m.verticalPets.length) cList.push('🗡 纵消 · ' + m.verticalPets.map((p) => petNames[p]).join('/'));
+  if (m.allVertical) cList.push('全局纵消 ' + m.verticalCharges + '/2 · 横消补 1 次');
+  if (m.verticalPets.length) cList.push('🗡 纵消 · ' + m.verticalPets.map((p) => petNames[p]).join('/'));
   if (m.thermalRec) cList.push('♨️ 热能上限 +' + r.thermalCapGain + '/4');
   if (m.skillTempo) cList.push('🎵 节拍上限 +' + r.tempoCapGain + '/3');
   if (r.tornadoTriggered > 0) cList.push('🌀 水龙卷已卷走 ' + r.tornadoTriggered + ' 只');
@@ -1395,6 +1567,14 @@ function renderDeck() {
     p.textContent = card.benefit;
     summary.append(cardArtNode(card), title);
     meta.append(p);
+    const bound = id === 'focused_vertical' ? r.trainedVerticalPets :
+      id === 'spotlight' && r.spotlight ? [r.spotlight] :
+      id === 'slim_squad' && r.removedPet ? [r.removedPet] : null;
+    if (bound?.length) {
+      const info = document.createElement('p');
+      info.textContent = (id === 'slim_squad' ? '已移出 · ' : '已选择 · ') + bound.map(p=>petNames[p]).join('、');
+      meta.append(info);
+    }
     if (card.cost) {
       const c = document.createElement('p');
       c.className = 'costNote';
@@ -1444,9 +1624,26 @@ function sync() {
 
   // Hold slot UI
   $('holdBtn').hidden = !hold;
+  const dual = !!(hold && g.settings.rogue?.holdMeltsIce);
+  $('holdB').hidden = !dual;
+  $('holdBtn').parentElement.classList.toggle('dual', dual);
+  $('holdBtn').querySelector('.slotHead').firstChild.textContent = dual ? '暂存 A ' : '暂存 ';
+  if (dual) {
+    const other = g.rogue.reserve;
+    $('holdB').classList.toggle('locked', g.holdUsed || g.phase !== 'aim');
+    const icons = {blast:'💣', prism:'◇', frost:'❄', lightning:'⚡', gravity:'◎'};
+    $('holdB').dataset.attach = icons[other?.attachment] || '';
+    $('holdBImg').hidden = !other;
+    $('holdBEmpty').hidden = !!other;
+    if (other) {
+      $('holdBImg').src = pets[other.type].src;
+      $('holdBImg').alt = petNames[other.type];
+    }
+  }
   if (hold) {
     const locked = g.holdUsed || g.phase !== 'aim';
     $('holdBtn').classList.toggle('locked', locked);
+    $('holdBtn').dataset.attach = ({blast:'💣', prism:'◇', frost:'❄', lightning:'⚡', gravity:'◎'})[g.holdAttachment] || '';
     $('holdWrap').classList.toggle('frozen', !!g.holdFrozen);
     if (g.hold) {
       if ($('holdImg').src !== pets[g.hold].src) $('holdImg').src = pets[g.hold].src;
@@ -1513,10 +1710,8 @@ function sync() {
     b.setAttribute('aria-pressed', String(active));
     if (i === 0) b.querySelector('span').textContent = active ? '取消' : '换位';
     if (i === 2) {
-      const two = g.settings.rogue?.clearRowsCount === 2;
-      b.querySelector('span').textContent = g.baseGravityUp
-        ? two ? '清顶两行' : '清顶行'
-        : two ? '清底两行' : '清底行';
+      const count = g.settings.rogue?.clearRowsCount || 1;
+      b.querySelector('span').textContent = (g.baseGravityUp ? '清顶' : '清底') + ['', '', '两', '三'][count] + '行';
     }
   }
   hint();
@@ -1578,15 +1773,45 @@ function hint() {
                           ? '← → 选列　空格/回车投放　C/Shift 暂存　1/2/3 技能　P 暂停'
                           : '← → 选列　空格/回车投放　1 / 2 / 3 技能　P 暂停';
   if (g.phase === 'aim' && !g.drops && !g.overflowing && !willMatch && !willOverLine && !full) {
-    msg = touch() ? '点列投放 · 横排 3 只起消，竖排不消' : '横排 3 只起消，竖排不消　← → 选列，空格投放';
+    msg = g.mode === 'rogue' ? '同排 3 只起消 · 剑形箭头伙伴也可纵消'
+      : touch() ? '点列投放 · 横排 3 只起消，竖排不消' : '横排 3 只起消，竖排不消　← → 选列，空格投放';
   }
   if (g.phase === 'pick' && g.overflowing) {
     msg = '红线已冻结 · ' + (frozenCursor ? '冰封团团无法换位' : g.picked < 0 ? '选择第一只' : '选择第二只');
   } else if (g.phase === 'pick' && !frozenCursor && !touch()) {
     msg += '　WASD 移动，空格确认，右键取消';
   }
+  if (g.phase === 'aim' && g.rogue && !full && !willOverLine && !g.overflowing && !willMatch) {
+    if (g.rogue.telegraph?.type === 'uplift') msg = '金箭头列上升一格 · 提前清理';
+    else if (g.rogue.activeEvent?.type === 'power_cut') msg = '能源封锁 · 暂停基础回能，额外回能仍有效';
+    else if (g.rogue.verticalCharges === 0) msg = '横消补次数 · 专属纵消仍可用';
+  }
   if (msg !== $('hint').textContent) $('hint').textContent = msg;
   $('hint').classList.toggle('warning', full || frozenCursor || g.overflowing || willOverLine || urgentTime);
+}
+// Keep labels away from the grid. Red-line guidance always wins over feedback.
+let signatureUntil = 0;
+function signature(label, detail = '', pet = 0, priority = false) {
+  if (!priority && time < signatureUntil) return;
+  const rail = $('cardBonus');
+  rail.className = 'signature';
+  rail.replaceChildren();
+  if (pet && pets[pet]) {
+    const avatar = pets[pet].cloneNode();
+    avatar.alt = '';
+    rail.append(avatar);
+  }
+  const title = document.createElement('b');
+  title.textContent = label;
+  rail.append(title);
+  if (detail) {
+    const body = document.createElement('span');
+    body.textContent = detail;
+    rail.append(body);
+  }
+  rail.hidden = false;
+  signatureUntil = time + (priority ? 1050 : 640);
+  bonusUntil = time + (priority ? 1700 : 1200);
 }
 function event(name, val) {
   if (!g) return;
@@ -1608,6 +1833,7 @@ function event(name, val) {
     $('stageBanner').hidden = true;
     clearTimeout(stageBannerTimer);
     $('cardBonus').hidden = true;
+    signatureUntil = 0;
     comboTimer = 0;
     $('combo').classList.remove('pop');
     $('toast').hidden = true;
@@ -1637,11 +1863,11 @@ function event(name, val) {
         }
       }
     }
-    if (g.drops || g.holdsUsed) saveCheckpoint();
+    if (g.drops || g.holdsUsed || g.rogue?.cards.length) saveCheckpoint();
     flushStorage();
     if (bufferedDropUntil > time) {
       bufferedDropUntil = 0;
-      if (!g.overflowing && !g.board[g.col]) {
+      if (!g.overflowing && g.landingCell(g.col) >= 0) {
         const preview = g.previewDrop(g.col);
         if (!preview || !preview.overLine || preview.matches.length) {
           queueMicrotask(() => {
@@ -1728,7 +1954,7 @@ function event(name, val) {
     checkAchievements('thaw', val);
   } else if (name === 'wave') {
     if (g.mode === 'rogue' && val?.countsByPet) {
-      OrbiCodex.recordWave(codexState, val.countsByPet, g.points);
+      OrbiCodex.recordWave(codexState, val.countsByPet, g.points, g.rogue.contributions);
       saveCodex();
     }
     if (val?.hasIntersection && val.lines?.intersections?.length) {
@@ -1763,7 +1989,8 @@ function event(name, val) {
   } else if (name === 'cardPicked') {
     sound('cardPick');
     if (g.mode === 'rogue') {
-      OrbiCodex.recordCardPick(codexState, val);
+      OrbiCodex.recordCardPick(codexState, val, OrbiRogue.cardCount(g.rogue.cards, val));
+      OrbiCodex.recordSquad(codexState, g.rogue.pool, !!g.settings.wild);
       const cardObj = OrbiRogue.getCard(val);
       if (val === 'wild_contract') {
         OrbiCodex.recordSquad(codexState, [], true);
@@ -1776,11 +2003,11 @@ function event(name, val) {
     }
     checkAchievements('cardPicked', val);
     saveCheckpoint();
-    if (g.phase === 'aim' && dialogType === 'draft') {
+    if ((g.phase === 'aim' || g.phase === 'flash') && dialogType === 'draft') {
       hideAll();
       const card = OrbiRogue.getCard(val);
       const detail = val === 'spotlight' ? ' · ' + petNames[g.rogue.spotlight] : '';
-      toast('已加入 · ' + card.name + detail, card.pet, 1550);
+      if (!card.isEvolution) toast('已加入 · ' + card.name + detail, card.pet, 1550);
     } else if (g.phase === 'draft') {
       $('draftBanner').dataset.round = '继续选牌 · 第 ' + (g.rogue.draftCount + 1) + ' 轮';
       fitDraft();
@@ -1791,7 +2018,8 @@ function event(name, val) {
   } else if (name === 'victory') {
     bufferedDropUntil = 0;
     if (g.mode === 'rogue' && g.rogue) {
-      OrbiCodex.recordRunEnd(codexState, g.rogue, g.points, true, OrbiRogue.analyzeBuild(g.rogue));
+      // Victory is emitted again on resume. Count the win only on the first crossing.
+      if (!val?.restored) OrbiCodex.recordRunEnd(codexState, g.rogue, g.points, true, OrbiRogue.analyzeBuild(g.rogue));
       saveCodex(true);
       if (g.rogue.pool.length) {
         voices.play(g.rogue.pool[Math.floor(Math.random() * g.rogue.pool.length)], 'special', { force: true });
@@ -1826,6 +2054,8 @@ function event(name, val) {
   } else if (name === 'cardBonus') {
     const extra = val.extra === 0 ? '' : '卡牌 ' + (val.extra > 0 ? '+' : '') + val.extra + ' 分';
     const gain = val.energy > 0 ? '本波 +' + val.energy + ' 能量' : '';
+    if (time < signatureUntil) { sync(); return; }
+    $('cardBonus').className = '';
     $('cardBonus').textContent = [extra, gain].filter(Boolean).join('  ·  ');
     $('cardBonus').hidden = false;
     bonusUntil = time + 1550;
@@ -1863,7 +2093,7 @@ function event(name, val) {
     if (val.type === 'gravity_anomaly') {
       sound('flip');
       triggerShake(7, 260);
-    } else if (val.type === 'falling_rock') {
+    } else if (val.type === 'falling_rock' || val.type === 'uplift') {
       sound('rockCrack');
       triggerShake(6, 200);
     } else {
@@ -1893,7 +2123,7 @@ function event(name, val) {
     showEvoOverlay(val.card);
     const vPet = val.card.pet || (g.rogue?.pool?.length ? g.rogue.pool[0] : 0);
     if (vPet) voices.play(vPet, 'special', { force: true });
-    toast('✨ 传奇进化达成 · ' + val.card.name + '！', val.card.pet || 0, 2600);
+    signature('传奇进化', val.card.name, val.card.pet, true);
   } else if (name === 'blastProc') {
     checkAchievements('blastProc', val);
   } else if (name === 'attachment' && val) {
@@ -1918,12 +2148,28 @@ function event(name, val) {
       const mEvo = /^evo(\d+)/.exec(val.kind);
       if (mEvo) resolvedPet = Number(mEvo[1]);
     }
+    const evolved = /^evo/.test(val.kind) || val.kind === 'pet13_loop' ||
+      (val.kind === 'pet7_col' && g.settings.rogue?.evo7) || val.rescue;
+    const isUlt = evolved || ['pet7_col','pet3_dusk','pet10_slash','pet11_sing'].includes(val.kind);
+    if (val.card) {
+      const card = OrbiRogue.getCard(val.card);
+      signature(card.name, '命中 ' + val.targets.length + ' 格');
+      sound(({card_heat:'duskMelt',card_arc:'arcChain',card_blast:'blast',card_arrow:'windArrows'})[val.kind] || 'swordCross');
+    }
     if (resolvedPet >= 1 && resolvedPet <= 13) {
-      OrbiCodex.recordRoleProc(codexState, resolvedPet);
+      const ability = OrbiRogue.PET_ABILITIES[resolvedPet];
+      const effect = evolved ? OrbiRogue.getCard('evo_' + resolvedPet).name.split(' · ').pop() :
+        g.rogue.cards.includes('pet_' + resolvedPet) ? ability.upgradeName : ability.baseName;
+      const count = val.targets?.length || 0;
+      const summary = val.kind === 'pet3_dusk' ? (count ? '融冰 ' + count : '爆破附着') :
+        val.kind === 'pet11_sing' ? '演唱 4 投' : count ? '命中 ' + count + ' 格' : petNames[resolvedPet];
+      signature(effect, summary, resolvedPet, isUlt);
+      OrbiCodex.recordRoleProc(codexState, resolvedPet, isUlt);
       saveCodex();
     }
     checkAchievements('roleEffect', val);
     // Signature SFX (independent of voice toggle)
+    if (val.kind === 'sec_ignite') signature('二次点火', '追击 ' + val.targets.length + ' 格');
     if (val.kind === 'pet7_col') {
       sound('thunderCol');
       triggerShake(11, 360);
@@ -1960,7 +2206,6 @@ function event(name, val) {
     }
     // Voice dispatch with priority (ult > skill; cooldown handled inside voices player)
     if (resolvedPet >= 1 && resolvedPet <= 13) {
-      const isUlt = ['pet7_col', 'pet3_dusk', 'pet10_slash', 'pet11_sing', 'pet13_loop'].includes(val.kind) || String(val.kind).startsWith('evo');
       voices.play(resolvedPet, isUlt ? 'ult' : 'skill');
     }
   } else if (name === 'rogueProc' && val) {
@@ -1969,13 +2214,14 @@ function event(name, val) {
     else if (val.id === 'evo_5') voices.play(5, 'ult');
     else if (val.id === 'evo_1') voices.play(1, 'ult');
     else if (val.id === 'pet_9') voices.play(9, 'skill');
-    fly.push({
-      x: g.cols / 2,
-      y: 3.4 + (fly.filter((p) => p.isProc).length % 4) * 0.5,
-      t: time,
-      text: val.text,
-      isProc: true,
-    });
+    const id = Number(/^(?:evo|pet)_(\d+)/.exec(val.id)?.[1]);
+    const special = ['evo_1','evo_5','evo_11'].includes(val.id);
+    if (special || val.id === 'pet_9') {
+      OrbiCodex.recordRoleProc(codexState, id, special);
+      saveCodex();
+    }
+    if (val.target !== undefined) vfx.push({ kind:'ink_copy', targets:[val.target], t:time, life:vfxDuration(580) });
+    signature(val.text, '', id, special);
   } else if (name === 'score') {
     updateBest(true);
     for (const i of val) burst(i, 14, false);
@@ -2005,7 +2251,7 @@ function event(name, val) {
         codexState,
         g.rogue,
         g.points,
-        val === 'victory' || !!g.rogue.won,
+        false, // The victory dialog has already credited the win.
         OrbiRogue.analyzeBuild(g.rogue),
       );
       saveCodex(true);
@@ -2318,6 +2564,7 @@ document.querySelectorAll('#achTabs button').forEach(
       sound('tap');
     }),
 );
+$('holdB').onclick = () => { awaken(); g.holdPiece(1); };
 $('holdBtn').onclick = () => {
   awaken();
   g.holdPiece();
@@ -2480,6 +2727,7 @@ window.addEventListener('keydown', (e) => {
       'w',
       's',
       'c',
+      'v',
       'shift',
       'arrowup',
       'arrowdown',
@@ -2501,6 +2749,10 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (g.phase === 'menu') return;
+  if (!$('evoOverlay').hidden) {
+    $('evoOverlay').click();
+    return;
+  }
   if (key === 'escape' && g.phase === 'pick') {
     act(1);
     return;
@@ -2509,6 +2761,7 @@ window.addEventListener('keydown', (e) => {
     showDialog('pause');
     return;
   }
+  if (key === 'v' && !$('holdB').hidden) { g.holdPiece(1); return; }
   if (key === 'c' || key === 'shift') {
     if (g.phase === 'aim' && g.settings.hold) g.holdPiece();
     return;
@@ -2904,6 +3157,68 @@ function tile(type, x, y, sx = 1, sy = 1, rot = 0, light = false, frozen = false
   }
   ctx.restore();
 }
+// Feedback is drawn in board coordinates and follows actual resolved targets.
+function drawCardSignal(v, p, gridY, cols) {
+  const width = cols * 100;
+  const xOf = i => (i % cols + .5) * 100;
+  const yOf = i => gridY + (Math.floor(i / cols) + .5) * 100;
+  const ring = (x, y, r, tint, line) => {
+    ctx.beginPath();
+    ctx.arc(x,y,r,0,Math.PI * 2);
+    ctx.strokeStyle = tint;
+    ctx.lineWidth = line;
+    ctx.stroke();
+  };
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (v.kind === 'pet11_sing') {
+    for (let n = 0; n < 7; n++) {
+      const x = (n + .5) * width / 7, y = gridY + 670 - p * 470 + Math.cos(n * 3 + p * 6) * 65;
+      sparkle(x, y, 15 + 6 * Math.sin(p * Math.PI), '#fff1a2');
+      ctx.font = 'bold 46px system-ui';
+      ctx.fillStyle = '#f0c7ff';
+      ctx.fillText(n % 2 ? '♫' : '♪', x + 24, y - 20);
+    }
+    return;
+  }
+  const colors = {card_arrow:'#6fffd7', card_missile:'#ffaf54', card_arc:'#64dfff',
+    card_cross:'#fdcbff', card_blast:'#ff8346', card_heat:'#ff8641', pet5_shot:'#9cf6ff',
+    pet6_clear:'#79ffbd', ink_copy:'#c2beff'};
+  const tint = colors[v.kind];
+  const u = reduced.matches ? 1 : Math.min(1, p * 2.8);
+  if (v.center !== undefined) {
+    const cx = xOf(v.center), cy = yOf(v.center);
+    if (v.kind === 'card_blast') ring(cx,cy,35 + p * 155,tint,17 * (1 - p));
+    else {
+      ctx.beginPath();
+      ctx.moveTo(cx - 145*u, cy); ctx.lineTo(cx + 145*u, cy);
+      ctx.moveTo(cx, cy - 145*u); ctx.lineTo(cx, cy + 145*u);
+      ctx.lineWidth = 12; ctx.strokeStyle = tint; ctx.stroke();
+    }
+  }
+  for (const [n,i] of v.targets.entries()) {
+    const x = xOf(i), y = yOf(i);
+    if (['card_missile','card_arrow','card_arc','pet5_shot'].includes(v.kind)) {
+      const side = n % 2 ? -1 : 1;
+      const sx = v.kind === 'card_arrow' ? x + side*105 : width/2 + side*72;
+      const sy = gridY + (g.gravityUp ? 790 : 10);
+      ctx.beginPath(); ctx.moveTo(sx,sy);
+      for (let s = 1; s <= 18; s++) {
+        const t = (s/18) * u;
+        const bend = v.kind === 'card_arc' ? (s%2 ? 19 : -19) : side * 140;
+        ctx.lineTo(sx + (x-sx)*t + Math.sin(Math.PI*t)*bend,sy+(y-sy)*t);
+      }
+      ctx.strokeStyle = tint; ctx.lineWidth = 12 * (1-p); ctx.stroke();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 3 * (1-p); ctx.stroke();
+    }
+    if (v.kind === 'card_heat') {
+      ctx.fillStyle = '#ff873967';
+      ctx.fillRect(x-47,y-47,94,94);
+    }
+    ring(x,y,12 + 38 * p,tint,6);
+    sparkle(x,y,9 + 23 * Math.sin(p*Math.PI),'#fffbe9');
+  }
+}
 function draw() {
   if (!board.width || g.phase === 'menu') return;
   const cols = g.cols,
@@ -2982,7 +3297,7 @@ function draw() {
   }
 
   // Global vertical border shimmer rails
-  if (prefs.verticalHint && g.settings.rogue?.allVertical) {
+  if (prefs.verticalHint && g.settings.rogue?.verticalCharges > 0) {
     const railGrad = ctx.createLinearGradient(0, gridY0, 0, gridY0 + ROWS * 100);
     railGrad.addColorStop(0, 'rgba(130, 240, 255, 0)');
     railGrad.addColorStop(0.5, 'rgba(130, 240, 255, 0.72)');
@@ -3298,6 +3613,31 @@ function draw() {
     );
   }
 
+  if (g.rogue?.telegraph?.type === 'uplift') {
+    ctx.save();
+    for (const col of g.rogue.telegraph.columns) {
+      const x = col * 100 + 50, y = gridY0 + ROWS * 100 - 12;
+      ctx.shadowColor = '#ffa21a';
+      ctx.shadowBlur = 10;
+      box(x - 45, y - 7, 90, 9, 4, '#ffe076');
+      for (let j = 0; j < 2; j++) {
+        const top = y - 15 - j * 16 - soft * 4 * Math.sin(time / 155);
+        ctx.beginPath();
+        ctx.moveTo(x - 17, top + 10);
+        ctx.lineTo(x, top);
+        ctx.lineTo(x + 17, top + 10);
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = '#603118';
+        ctx.lineWidth = 13;
+        ctx.stroke();
+        ctx.strokeStyle = '#ffe988';
+        ctx.lineWidth = 7;
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
   // Red warning line: below row 0 normally, above row 7 during upward gravity anomaly.
   ctx.save();
   if (overflowing) {
@@ -3428,7 +3768,9 @@ function draw() {
     const alpha = Math.min(1, (1 - p) * 2.2);
     ctx.save();
     ctx.globalAlpha = alpha;
-    if (v.kind === 'pet7_col' && v.col !== undefined) {
+    if (v.kind.startsWith('card_') || ['pet5_shot','pet6_clear','pet11_sing','ink_copy'].includes(v.kind)) {
+      drawCardSignal(v, p, gridY0, cols);
+    } else if (v.kind === 'pet7_col' && v.col !== undefined) {
       const cx = v.col * 100 + 50;
       // 5-phase sequence: 0-0.12 dim -> 0.12-0.31 3 swords -> 0.31-0.49 gold arcs -> 0.49-0.66 main beam -> 0.66-1 dissipate
       if (p < 0.72) {
@@ -3490,6 +3832,15 @@ function draw() {
         for (let s = -1; s <= 1; s++) {
           sparkle(cx + s * 32, gridY0 + 70 + bp * 540, 16 * (1 - bp * 0.45), '#fffbe0');
         }
+      }
+    } else if (v.kind === 'sec_ignite') {
+      const x = v.center % cols * 100 + 50, y = cellY(Math.floor(v.center / cols)) + 50;
+      ctx.strokeStyle = '#ffb64a';
+      ctx.lineWidth = 14 * (1-p);
+      for (const cell of v.targets) {
+        const tx = cell % cols * 100 + 50, ty = cellY(Math.floor(cell / cols)) + 50;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(tx, ty); ctx.stroke();
+        sparkle(tx,ty,30 * (1-p),'#fff7ce');
       }
     } else if (v.kind === 'pet7_3') {
       for (const idx of v.targets || []) {
@@ -3570,7 +3921,7 @@ function draw() {
         ctx.moveTo(cx, cy - 48); ctx.lineTo(cx, cy + 48);
         ctx.stroke();
       }
-    } else if (v.kind === 'pet12_qi' && v.col !== undefined) {
+    } else if (v.kind === 'pet12_qi' && Number.isInteger(v.col)) {
       const cx = v.col * 100 + 50;
       ctx.strokeStyle = '#e8ffff';
       ctx.lineWidth = 18 * (1 - p * 0.5);
@@ -3586,7 +3937,7 @@ function draw() {
       ctx.moveTo(0, ry);
       ctx.lineTo(W, ry);
       ctx.stroke();
-    } else if ((v.kind === 'pet13_chain' || v.kind === 'pet13_spark') && v.targets?.length) {
+    } else if ((v.kind === 'pet13_chain' || v.kind === 'pet13_spark' || v.kind === 'pet13_loop') && v.targets?.length) {
       ctx.strokeStyle = '#9ee8ff';
       ctx.lineWidth = 6;
       ctx.beginPath();
@@ -3599,7 +3950,7 @@ function draw() {
       for (const idx of v.targets) {
         sparkle((idx % cols) * 100 + 50, cellY(Math.floor(idx / cols)) + 50, 18, '#e8fbff');
       }
-    } else if (v.kind === 'pet2_claw') {
+    } else if (v.kind === 'pet2_claw' || v.kind === 'evo2_double_claw') {
       for (const idx of v.targets || []) {
         const tx = (idx % cols) * 100 + 50, ty = cellY(Math.floor(idx / cols)) + 50;
         ctx.strokeStyle = '#ff486c';
@@ -3622,7 +3973,6 @@ function draw() {
         ctx.stroke();
       }
     } else if (
-      v.kind === 'sec_ignite' ||
       v.kind === 'cross_blast' ||
       v.kind === 'evo3_ember_blast' ||
       v.kind === 'evo6_pohui' ||
@@ -3687,15 +4037,6 @@ function draw() {
       ctx.fillText(p.text, p.x * 100, yPos);
       continue;
     }
-    if (p.isProc) {
-      ctx.font = '900 32px "PingFang SC","Microsoft YaHei",system-ui';
-      ctx.lineWidth = 6;
-      ctx.strokeStyle = '#3f115c';
-      ctx.fillStyle = '#ffe985';
-      ctx.strokeText(p.text, p.x * 100, yPos);
-      ctx.fillText(p.text, p.x * 100, yPos);
-      continue;
-    }
     const totalPts = p.totalPts !== undefined ? p.totalPts : p.pts + (p.bonus || 0);
     const crit = totalPts >= 15 || p.combo >= 3;
     const bonusSize = crit ? 54 : 46;
@@ -3731,7 +4072,7 @@ function frame(now) {
   if (!modal.open && !document.hidden) {
     const dt = previous ? Math.min(now - previous, 85) : 0;
     time += dt;
-    g.tick(dt);
+    if ($('evoOverlay').hidden) g.tick(dt);
     if (g.settings.timed) syncBlitzBar();
     if ((g.overflowing || (g.settings.timed && g.timeLeftMs <= 10000)) && now - lastHintUpdate >= 100) {
       hint();

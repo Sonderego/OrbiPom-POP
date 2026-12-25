@@ -7,6 +7,7 @@ const RogueLib =
       ? window.OrbiRogue
       : null;
 
+const CardEffects = typeof module !== 'undefined' && module.exports ? require('./card-effects.js') : OrbiCardEffects;
 const BoardOps = typeof module !== 'undefined' && module.exports ? require('./board.js') : OrbiBoard;
 const PetRegistry = typeof module !== 'undefined' && module.exports ? require('./pets.js') : OrbiPets;
 const ROWS = 8, // Row 0 is the warning zone above the red line; rows 1..7 are the 7 safe rows below it.
@@ -128,8 +129,8 @@ function runs(board, cols = Math.round(board.length / ROWS)) {
 function matchRows(board, cols = Math.round(board.length / ROWS)) {
   return BoardOps.scan(board, cols).hits;
 }
-function compact(board, up, frozen = null, cols = Math.round(board.length / ROWS), layer = null) {
-  return BoardOps.compact(board, up, frozen, cols, layer);
+function compact(board, up, frozen = null, cols = Math.round(board.length / ROWS), layer = null, extras = null) {
+  return BoardOps.compact(board, up, frozen, cols, layer, extras);
 }
 function matchPolicy(rogue) {
   if (!rogue) return {};
@@ -137,24 +138,38 @@ function matchPolicy(rogue) {
   if (rogue.pool?.includes(12)) set.add(12);
   if (rogue.trainedVerticalPets) for (const p of rogue.trainedVerticalPets) set.add(p);
   const allVertical = !!(rogue.allVertical || rogue.cards?.includes('global_vertical'));
-  return { verticalPets: [...set], allVertical };
+  return { verticalPets: [...set], allVertical: allVertical && (rogue.verticalCharges ?? 2) > 0 };
 }
 function cloneRogue(r) {
   if (!r) return null;
   return {
     ...r,
     pool: r.pool.slice(),
+    ...(r.reserve ? { reserve: {...r.reserve} } : {}),
+    ...(r.contributions ? { contributions: {...r.contributions} } : {}),
+    ...(r.gifts ? { gifts: r.gifts.slice() } : {}),
+    ...(r.recruits ? { recruits: r.recruits.slice() } : {}),
+    ...(r.bloom ? { bloom: r.bloom.slice() } : {}),
     ...(r.verticalPets ? { verticalPets: r.verticalPets.slice() } : {}),
     ...(r.trainedVerticalPets ? { trainedVerticalPets: r.trainedVerticalPets.slice() } : {}),
     cards: r.cards.slice(),
     offer: r.offer ? r.offer.slice() : null,
-    ...(r.telegraph !== undefined ? { telegraph: r.telegraph ? { ...r.telegraph } : null } : {}),
+    ...(r.telegraph !== undefined ? { telegraph: r.telegraph ? {
+      ...r.telegraph,
+      ...(r.telegraph.columns ? { columns: r.telegraph.columns.slice() } : {}),
+    } : null } : {}),
     ...(r.activeEvent !== undefined ? { activeEvent: r.activeEvent ? { ...r.activeEvent } : null } : {}),
   };
 }
-function validEnvEvent(ev) {
+function validEnvEvent(ev, active = false) {
   if (!ev || typeof ev !== 'object' || !RogueLib?.ENV_EVENTS?.[ev.type]) return false;
-  if (!uint(ev.dropsLeft)) return false;
+  const meta = RogueLib.ENV_EVENTS[ev.type];
+  const limit = active ? meta.duration : meta.telegraph;
+  if (!limit || !uint(ev.dropsLeft) || !ev.dropsLeft || ev.dropsLeft > limit) return false;
+  if (ev.type === 'uplift') {
+    if (!Array.isArray(ev.columns) || !ev.columns.length || ev.columns.length > 5 ||
+        !ev.columns.every(c => uint(c) && c < 9) || new Set(ev.columns).size !== ev.columns.length) return false;
+  } else if (ev.columns !== undefined) return false;
   if (ev.targetCol !== undefined && (!uint(ev.targetCol) || ev.targetCol >= 9)) return false;
   return true;
 }
@@ -173,16 +188,26 @@ function validRogueState(r, version) {
       r.trainedVerticalPets.length > 2 || !r.trainedVerticalPets.every(validPet) ||
       new Set(r.trainedVerticalPets).size !== r.trainedVerticalPets.length)) return false;
   if (r.allVertical !== undefined && (version !== 5 || typeof r.allVertical !== 'boolean')) return false;
+  if (r.verticalCharges !== undefined && (!uint(r.verticalCharges) || r.verticalCharges > 2)) return false;
+  if (r.telegraph && r.activeEvent) return false;
   if (r.telegraph !== undefined && r.telegraph !== null && (version !== 5 || !validEnvEvent(r.telegraph)))
     return false;
-  if (r.activeEvent !== undefined && r.activeEvent !== null && (version !== 5 || !validEnvEvent(r.activeEvent)))
+  if (r.activeEvent !== undefined && r.activeEvent !== null && (version !== 5 || !validEnvEvent(r.activeEvent, true)))
     return false;
   const validCard = id => {
     const card = RogueLib.getCard(id);
     return card && (!card.invitePet || validPet(card.invitePet));
   };
-  if (!Array.isArray(r.cards) || r.cards.length > 60) return false;
+  if (!Array.isArray(r.cards) || r.cards.length > RogueLib.STATIC_CARDS.length * 2 + PetRegistry.normal.length) return false;
   if (!r.cards.every(validCard)) return false;
+  if (r.reserve !== undefined && (!r.reserve || !r.cards.includes('hold_warm') ||
+      !(validPet(r.reserve.type) || r.reserve.type === WILD) ||
+      (r.reserve.attachment != null && (r.reserve.type === WILD || !BoardOps.attachments.includes(r.reserve.attachment))))) return false;
+  if (r.contributions !== undefined && (!r.contributions || typeof r.contributions !== 'object' ||
+      Object.entries(r.contributions).some(([p,v]) => !PetRegistry.byId[p] || !uint(v)))) return false;
+  for (const [key, limit, allowed] of [['recruits', 12, PetRegistry.normal], ['bloom', 2, PetRegistry.catalog.map(p=>p.id)], ['gifts', 4, BoardOps.attachments]]) {
+    if (r[key] !== undefined && (!Array.isArray(r[key]) || r[key].length > limit || !r[key].every(x => allowed.includes(x)))) return false;
+  }
   if (!uint(r.draftCount) || !uint(r.nextDraftAt) || !uint(r.rerolls)) return false;
   if (r.offer !== null && r.offer !== undefined) {
     if (!Array.isArray(r.offer) || r.offer.length < 1 || r.offer.length > 4) return false;
@@ -193,7 +218,7 @@ function validRogueState(r, version) {
     }
   }
   for (const k of [
-    'spotlight',
+    'spotlight', 'removedPet',
     'molten',
     'swords',
     'rossiCount',
@@ -223,6 +248,9 @@ function validRogueState(r, version) {
     'exclVertEnergyTick',
     'rockCooldown',
     'eventCooldown',
+    'eventsSinceUplift',
+    'tempoUses', 'draftReadyDrop', 'bank', 'voltage', 'shieldProgress', 'tempoReady',
+    'lastLiftDrop', 'endlessPicks', 'glassIce', 'glassTurns', 'resonance', 'weave', 'rewriteWait', 'dispatchWait',
     'repairDrops',
     'evo4Cooldown',
     'evo5Ice',
@@ -389,6 +417,11 @@ class OrbiGame {
   rollPiece() {
     const type = this.roll();
     if (this.mode === 'rogue' && this.rogue && type !== WILD) {
+      if (this.rogue.glassIce) {
+        this.rogue.glassIce = 0;
+        return { type, frozen: true };
+      }
+      if (this.rogue.gifts?.length) return { type, frozen: false, attachment: this.rogue.gifts.shift() };
       if (this.rogue.pendingFrostAttach) {
         this.rogue.pendingFrostAttach = false;
         return { type, frozen: false, attachment: 'frost' };
@@ -599,8 +632,11 @@ class OrbiGame {
     const cap = this.settings.cap;
     const overflow = Math.max(0, this.energy + delta - cap);
     this.energy = Math.min(cap, this.energy + delta);
-    const overPts = this.settings.rogue?.overflowEnergyToScore || 0;
+    const m = this.settings.rogue;
+    if (overflow && m?.tankSize) this.rogue.bank = Math.min(m.tankSize, (this.rogue.bank || 0) + overflow);
+    const overPts = m?.overflowEnergyToScore ?? 0;
     if (overflow > 0 && overPts > 0) {
+      this.rogue.voltage = Math.min(8, (this.rogue.voltage || 0) + overflow);
       const pts = overflow * overPts;
       this.points += pts;
       this.emit('rogueProc', { id: 'super_cap', text: '💠 溢出转分 +' + pts });
@@ -679,9 +715,12 @@ class OrbiGame {
     }
     return bestIdx;
   }
-  holdPiece() {
+  useCard(id, target) {
+    return CardEffects.useActive(this, id, target);
+  }
+  holdPiece(slot = 0) {
     const limit = this.settings.holdLimit || 0;
-    if (!limit || this.phase !== 'aim') return false;
+    if (!limit || this.phase !== 'aim' || (slot !== 0 && (slot !== 1 || !this.settings.rogue?.holdMeltsIce))) return false;
     if (this.holdUsesThisTurn >= limit) {
       this.emit('holdLocked');
       return false;
@@ -701,7 +740,17 @@ class OrbiGame {
     const stashingWild = this.current === WILD;
     let pulledWild = false;
 
-    if (!this.hold) {
+    if (slot === 1) {
+      const other = this.rogue.reserve;
+      this.rogue.reserve = { type: this.current, attachment: this.currentAttachment };
+      if (!other) this.advanceQueue();
+      else {
+        this.current = other.type;
+        this.currentFrozen = false;
+        this.currentAttachment = other.attachment ?? null;
+        pulledWild = this.current === WILD;
+      }
+    } else if (!this.hold) {
       this.hold = this.current;
       this.holdFrozen = incomingFrozen;
       this.holdAttachment = this.currentAttachment;
@@ -848,7 +897,9 @@ class OrbiGame {
       if (!holdAllowed || !uint(s.hold) || s.hold < 1 || !tileValid(s.hold)) return false;
     }
     if (s.holdUsed !== undefined) {
-      if (typeof s.holdUsed !== 'boolean' || (s.holdUsed && !holdAllowed)) return false;
+      // Older prism picks marked the nonexistent hold slot as used (0 >= 0).
+      const oldPrism = s.mode === 'rogue' && !s.hold && !s.holdUsesThisTurn && s.rogue.cards.includes('attach_prism');
+      if (typeof s.holdUsed !== 'boolean' || (s.holdUsed && !holdAllowed && !oldPrism)) return false;
     }
     if (s.frozen !== undefined) {
       if (s.mode === 'classic' || !Array.isArray(s.frozen) || s.frozen.length !== size) return false;
@@ -932,6 +983,7 @@ class OrbiGame {
     const cols = colsFor(mode),
       size = cols * ROWS;
     const rCopy = mode === 'rogue' ? cloneRogue(rogue) : null;
+    if (rCopy?.stage === 6 && points < RogueLib.ROGUE_WIN_SCORE && !rCopy.endless) rCopy.stage = 5;
     const baseGravityUp = mode === 'rogue' && rCopy?.activeEvent?.type === 'gravity_anomaly';
     const dStart = (baseGravityUp ? ROWS - 1 : 0) * cols;
     const over = board.slice(dStart, dStart + cols).some(Boolean);
@@ -941,7 +993,8 @@ class OrbiGame {
         : rCopy && rCopy.offer && rCopy.offer.length
           ? 'draft'
           : 'aim';
-    const uses = holdUsesThisTurn !== undefined ? holdUsesThisTurn : holdUsed ? 1 : 0;
+    const used = holdUsed && (!rCopy || RogueLib.buildModifiers(rCopy).hold);
+    const uses = holdUsesThisTurn !== undefined ? holdUsesThisTurn : used ? 1 : 0;
     Object.assign(this, {
       mode,
       cols,
@@ -965,7 +1018,7 @@ class OrbiGame {
       nextFrozen: !!nextFrozen,
       hold,
       holdFrozen: !!holdFrozen,
-      holdUsed: !!holdUsed,
+      holdUsed: !!used,
       holdUsesThisTurn: uses,
       holdsUsed,
       drops,
@@ -1013,7 +1066,7 @@ class OrbiGame {
       rogue: rCopy,
     });
     this.emit('resume');
-    if (phase === 'victory') this.emit('victory');
+    if (phase === 'victory') this.emit('victory', { restored: true });
     else if (phase === 'draft') {
       this.emit('draft', {
         offer: rCopy.offer,
@@ -1125,6 +1178,12 @@ class OrbiGame {
       if (skillIdx === 1 && (this.actionFreeTag === 'freeFlip' || this.actionFreeTag === 'freeSkill')) {
         this.freeFlipsUsed = (this.freeFlipsUsed || 0) + 1;
       }
+      if (cost && this.rogue.bank && !(m?.overloadCore && wasFull)) {
+        const refill = Math.min(cost, this.rogue.bank);
+        this.energy += refill;
+        this.rogue.bank -= refill;
+        this.emit('rogueProc', { id:'energy_tank', text:'储能回补 +' + refill });
+      }
       if (m?.overloadCore && wasFull) {
         this.overloadActiveThisAction = true;
         this.energy = 0;
@@ -1175,6 +1234,11 @@ class OrbiGame {
     }
     if (m.iceBreakEnergy && count >= 2) {
       this.addEnergy(1);
+      if (!this.roleProcsThisDrop.coldCharge) {
+        CardEffects.grant(this, 'frost');
+        this.roleProcsThisDrop.coldCharge = true;
+        this.emit('rogueProc', { id: 'ice_contract', text: '寒潮契约 · 冰霜附着' });
+      }
     }
     if (m.permafrostDomain && count >= 2 && !this.roleProcsThisDrop.permaShock) {
       this.roleQueue.push({ pet: 'permaShock', kind: 'perma_shock' });
@@ -1197,6 +1261,7 @@ class OrbiGame {
         this.rogue.thermalIceCount -= 5;
         if (this.rogue.thermalCapGain < 4) {
           this.rogue.thermalCapGain++;
+          CardEffects.grant(this, 'frost');
           this.emit('rogueProc', { id: 'thermal_rec', text: '♨️ 热能回收 上限+1' });
         }
         this.addEnergy(2);
@@ -1225,9 +1290,18 @@ class OrbiGame {
     if (!this.rogue) return;
     const m = this.settings.rogue;
     if (m.skillTempo) {
+      const beat = this.rogue.tempoUses = ((this.rogue.tempoUses || 0) + 1) % 3;
+      if (this.rogue.tempoReady) {
+        this.rogue.tempoReady = 0;
+        CardEffects.attack(this, 'skill_tempo', 'card_missile', { limit: 2 });
+      }
+      if (!beat) {
+        this.rogue.tempoReady = 1;
+        this.addEnergy(2);
+      }
       if (this.rogue.tempoCapGain < 3) this.rogue.tempoCapGain++;
       this.points += 5;
-      this.emit('rogueProc', { id: 'skill_tempo', text: '🎵 节拍器 +5分' });
+      this.emit('rogueProc', { id: 'skill_tempo', text: '🎵 节拍器 +5分 ' + (beat ? beat + '/3' : '+2⚡') });
     }
     if (m.polarStorm) {
       const melted = this.meltRandomIce(2);
@@ -1268,6 +1342,8 @@ class OrbiGame {
       this.roleProcsThisDrop = {};
       this.autoWavesThisDrop = 0;
       this.linuoJustStarted = false;
+      const domain = this.settings.rogue?.zeroGDomain;
+      const rescueLift = domain && this.rogue.lastLiftDrop !== this.drops && this.countTallCols(6);
       this.consumeSkillEnergy(1);
       this.skillsUsed++;
       this.actionSource = 'flip';
@@ -1275,9 +1351,13 @@ class OrbiGame {
       this.activeHoldWild = false;
       if (this.rogue) this.rogue.gravityEchoPending = false;
       this.onSkillFired();
-      if (this.settings.rogue?.zeroGDomain) {
+      if (domain && cost >= 2) {
         this.addEnergy(1);
         this.emit('rogueProc', { id: 'zero_g_domain', text: '🪐 失重领域 +1⚡' });
+      }
+      if (rescueLift) {
+        this.rogue.lastLiftDrop = this.drops;
+        CardEffects.attack(this, 'zero_g_domain', 'card_arrow', { limit: 2 });
       }
       this.skillFlipping = true;
       this.emit('flip');
@@ -1423,12 +1503,14 @@ class OrbiGame {
     this.rogue.pool.sort((a, b) => a - b);
     return picked;
   }
-  chooseCard(cardId) {
+  chooseCard(cardId, target) {
     if (this.phase !== 'draft' || !this.rogue || !RogueLib) return false;
     if (!this.rogue.offer || !this.rogue.offer.includes(cardId)) return false;
     const card = RogueLib.getCard(cardId);
     if (!card || (card.invitePet && !card.eligible(this.rogue))) return false;
 
+    const choices = RogueLib.pickTargets(this.rogue, cardId);
+    if (['slim_squad','focused_vertical','spotlight'].includes(cardId) && !choices.includes(target)) return false;
     const previousLimit = this.overflowLimit;
     this.rogue.cards.push(cardId);
     // One-time immediate card effects:
@@ -1437,7 +1519,12 @@ class OrbiGame {
         this.rogue.pool.push(card.invitePet);
         this.rogue.pool.sort((a, b) => a - b);
       }
+      (this.rogue.recruits ||= []).push(card.invitePet);
       this.addEnergy(4);
+    } else if (cardId === 'rewrite') {
+      this.addRandomStandbyPet();
+    } else if (cardId === 'attach_blast') {
+      CardEffects.grant(this, 'blast');
     } else if (cardId === 'energy_tank') {
       this.addEnergy(5);
     } else if (cardId === 'fate_four') {
@@ -1454,63 +1541,52 @@ class OrbiGame {
       if (!this.addRandomStandbyPet()) this.rogue.extraRedPenaltyMs += 500;
     } else if (cardId === 'slim_squad') {
       if (this.rogue.pool.length > 4) {
-        const idx = Math.floor(this.rand() * this.rogue.pool.length);
+        const idx = this.rogue.pool.indexOf(target);
         const removedPet = this.rogue.pool.splice(idx, 1)[0];
+        this.rogue.removedPet = removedPet;
         if (this.rogue.spotlight === removedPet) this.rogue.spotlight = 0;
       }
     } else if (cardId === 'spotlight') {
-      this.rogue.spotlight = this.rogue.pool[Math.floor(this.rand() * this.rogue.pool.length)];
+      this.rogue.spotlight = target;
     } else if (cardId === 'aegis_shield') {
       this.rogue.shield = 1;
       this.rogue.shieldUsedAtDraft = -1;
     } else if (cardId === 'global_vertical') {
       this.rogue.allVertical = true;
+      this.rogue.verticalCharges = 2;
       if (!this.addRandomStandbyPet()) this.rogue.extraIce += 0.08;
     } else if (cardId === 'focused_vertical') {
-      const mNow = RogueLib.buildModifiers(this.rogue);
-      const elig = this.rogue.pool.filter((p) => p !== 12 && !mNow.verticalPets.includes(p));
-      if (elig.length) {
-        if (!this.rogue.trainedVerticalPets) this.rogue.trainedVerticalPets = [];
-        const picked = elig[Math.floor(this.rand() * elig.length)];
-        this.rogue.trainedVerticalPets.push(picked);
-        this.emit('rogueProc', { id: 'focused_vertical', text: '🗡 定向纵消 · ' + PetRegistry.names[picked] });
-      }
+      (this.rogue.trainedVerticalPets ||= []).push(target);
+      this.emit('rogueProc', { id: 'focused_vertical', text: '定向纵消 · ' + PetRegistry.names[target] });
     } else if (cardId === 'extreme_compress') {
       for (let k = 0; k < 2 && this.rogue.pool.length > 4; k++) {
         const idx = Math.floor(this.rand() * this.rogue.pool.length);
         const removedPet = this.rogue.pool.splice(idx, 1)[0];
         if (this.rogue.spotlight === removedPet) this.rogue.spotlight = 0;
       }
+      delete this.rogue.reserve;
       this.hold = 0;
       this.holdFrozen = false;
       this.holdAttachment = null;
       this.holdUsed = false;
       this.holdUsesThisTurn = 0;
     } else if (cardId === 'attach_prism') {
-      this.holdUsed = this.holdUsesThisTurn >= this.settings.holdLimit;
+      this.holdUsed = this.settings.hold && this.holdUsesThisTurn >= this.settings.holdLimit;
     }
     if (card.isEvolution) {
       this.emit('evolution', { id: cardId, card });
     }
 
     this.rogue.draftCount++;
-    // Recharge Aegis Shield every 3 drafts after being consumed.
-    if (
-      this.settings.rogue.aegisShield &&
-      this.rogue.shield === 0 &&
-      this.rogue.shieldUsedAtDraft >= 0 &&
-      this.rogue.draftCount - this.rogue.shieldUsedAtDraft >= 3
-    ) {
-      this.rogue.shield = 1;
-      this.rogue.shieldUsedAtDraft = -1;
-      this.emit('rogueProc', { id: 'aegis_shield', text: '🛡️ 应急护盾已重充' });
-    }
-
+    const r = this.rogue;
+    if (r.endless) r.endlessPicks = r.blessing ? 0 : (r.endlessPicks ?? Math.max(0, r.draftCount - 14)) + 1;
+    const gap = r.endless ? 20 : RogueLib.draftGap(r.draftCount);
+    if (gap) this.rogue.draftReadyDrop = this.drops + gap;
     this.rogue.blessing = false;
     this.rogue.offer = null;
     this.rogue.offerIsContract = false;
     this.rogue.nextDraftAt = RogueLib.nextDraftThreshold(
-      this.rogue.draftCount,
+      r.endless ? RogueLib.DRAFT_THRESHOLDS.length + r.endlessPicks : r.draftCount,
       this.settings.rogue.thresholdScale,
     );
     this.energy = Math.min(this.energy, this.settings.cap);
@@ -1518,7 +1594,15 @@ class OrbiGame {
     if (this.overflowMs && previousLimit !== this.overflowLimit) {
       this.overflowMs *= this.overflowLimit / previousLimit;
     }
-    this.resolveMilestone();
+    // A new vertical rule can immediately match stacks that were legal during the draft.
+    if (BoardOps.scan(this.board, this.cols, matchPolicy(this.rogue)).hits.length) {
+      this.combo = 0;
+      this.roleQueue = [];
+      this.actionFreeTag = '';
+      this.overloadActiveThisAction = false;
+      this.actionSource = 'draft';
+      this.check();
+    } else this.resolveMilestone();
     // Observers can now distinguish a completed pick from another earned draft.
     this.emit('cardPicked', cardId);
     return true;
@@ -1532,7 +1616,7 @@ class OrbiGame {
       this.emit('victory');
       return;
     }
-    if (r && this.points >= r.nextDraftAt) {
+    if (r && this.points >= r.nextDraftAt && this.drops >= (r.draftReadyDrop || 0)) {
       if (!r.offer) {
         const rolled = RogueLib.rollOffer(r, () => this.rand());
         r.offer = rolled.offer;
@@ -1585,7 +1669,7 @@ class OrbiGame {
     this.rogue.victoryPending = false;
     this.rogue.endless = true;
     this.rogue.blessing = true;
-    // Grant a victory blessing draft right away before climbing to endless thresholds (1300+).
+    // Victory grants an immediate blessing, even inside the late draft cooldown.
     const rolled = RogueLib.rollOffer(this.rogue, () => this.rand());
     this.rogue.offer = rolled.offer;
     this.rogue.offerIsContract = false;
@@ -1621,6 +1705,8 @@ class OrbiGame {
   syncRogueStage() {
     if (!this.rogue || !RogueLib) return;
     const target = RogueLib.stageFor(this.points, this.drops);
+    // Migrate pre-2.1 runs that had reached endless on drop count alone.
+    if (this.rogue.stage === 6 && target < 6 && !this.rogue.endless) this.rogue.stage = 5;
     const prev = this.rogue.stage || 0;
     if (target <= prev) return;
     const addedPets = [];
@@ -1658,12 +1744,67 @@ class OrbiGame {
     this.emit('rockSpawn', { target, col });
     return target;
   }
+  // Warn the exact columns in advance. One extra rock slot keeps a nearly
+  // full field from suppressing every uplift, without stacking rock floors.
+  upliftColumns(def, mods) {
+    const candidates = [];
+    const base = (ROWS - 1) * this.cols;
+    for (let c = 0; c < this.cols; c++) {
+      if (!this.board[c] && this.board[base + c] !== ROCK) candidates.push(c);
+    }
+    const limit = Math.min(def.id - 1, def.rockCap + mods.rockCapBonus + 1 - this.countRocks());
+    const columns = [];
+    while (columns.length < limit && candidates.length) {
+      const i = Math.floor(this.rand() * candidates.length);
+      columns.push(candidates.splice(i, 1)[0]);
+    }
+    return columns.sort((a, b) => a - b);
+  }
+  startUplift(columns) {
+    // Skip newly full columns. Never overwrite the warning row or redirect to an unwarned column.
+    const targets = columns.filter(c => !this.board[c]).map(c => this.size - this.cols + c);
+    this.emit('eventTrigger', { type: 'uplift', targets });
+    if (!targets.length) return false;
+    this.moves = [];
+    this.newBoard = this.board.slice();
+    this.newFrozen = this.frozen.slice();
+    this.newAttachments = this.attachments.slice();
+    this.newMarks = this.marks.slice();
+    this.newRocks = this.rocks.slice();
+    for (const base of targets) {
+      for (let from = base % this.cols + this.cols; from <= base; from += this.cols) {
+        if (!this.board[from]) continue;
+        const to = from - this.cols;
+        this.newBoard[to] = this.board[from];
+        this.newFrozen[to] = this.frozen[from];
+        this.newAttachments[to] = this.attachments[from];
+        this.newMarks[to] = this.marks[from];
+        this.newRocks[to] = this.rocks[from];
+        this.moves.push({ from, to, type: this.board[from], frozen: !!this.frozen[from],
+          attachment: this.attachments[from], mark: this.marks[from], rockHp: this.rocks[from] });
+      }
+      this.newBoard[base] = ROCK;
+      this.newFrozen[base] = 0;
+      this.newMarks[base] = this.newAttachments[base] = null;
+      this.newRocks[base] = 2;
+      this.moves.push({ from: base + this.cols, to: base, type: ROCK, rockHp: 2 });
+    }
+    this.setPhase('settle', 410);
+    return true;
+  }
   processPostDropEnvironment() {
     if (!this.rogue || !RogueLib) return false;
     const r = this.rogue;
+    const hadChen = r.pool.includes(12);
     this.syncRogueStage();
+    if (!hadChen && r.pool.includes(12) &&
+        BoardOps.scan(this.board, this.cols, matchPolicy(r)).hits.length) {
+      this.check();
+      return true;
+    }
     if (!this.dropTurnPending) return false;
     this.dropTurnPending = false;
+    CardEffects.afterDrop(this);
 
     // Liruo singing countdown per valid drop (skip the drop that initiated singing).
     if (this.linuoJustStarted) {
@@ -1681,6 +1822,7 @@ class OrbiGame {
     const stageDef = RogueLib.STAGES[Math.min(RogueLib.STAGES.length - 1, r.stage || 0)];
     const mEnv = this.settings.rogue;
 
+    let needsSettle = false;
     // Emergency repair: every 6 drops break 1 rock (+3 pts) or melt 1 ice.
     if (mEnv.emergencyRepair) {
       r.repairDrops = (r.repairDrops || 0) + 1;
@@ -1692,6 +1834,7 @@ class OrbiGame {
           const target = rocks[Math.floor(this.rand() * rocks.length)];
           this.board[target] = 0;
           this.rocks[target] = 0;
+          needsSettle = true;
           this.points += 3;
           this.emit('rockDamage', { cracked: [], broken: [target] });
           this.emit('rogueProc', { id: 'emergency_repair', text: '🛠️ 应急维修 碎岩 +3分' });
@@ -1704,11 +1847,12 @@ class OrbiGame {
 
     // Natural rock spawn from Stage IV onward (or earlier under rockRisk contracts like storm_protocol).
     const rockCap = (stageDef.rockCap || (mEnv.rockRisk > 0 ? 2 : 0)) + (mEnv.rockCapBonus || 0);
-    const rockRate = stageDef.rockRate || (mEnv.rockRisk > 0 ? 0.1 : 0);
+    const rockRate = stageDef.rockRate + mEnv.rockRisk * 0.05;
     if (r.stage >= 3 || mEnv.rockRisk > 0) {
       if ((r.rockCooldown || 0) > 0) {
         r.rockCooldown--;
-      } else if (this.countRocks() < rockCap && this.rand() < rockRate) {
+      } else if (!needsSettle && r.telegraph?.type !== 'uplift' &&
+          this.countRocks() < rockCap && this.rand() < rockRate) {
         if (this.spawnNaturalRock() >= 0) r.rockCooldown = 5;
       }
     }
@@ -1737,7 +1881,28 @@ class OrbiGame {
           const meta = RogueLib.ENV_EVENTS[tg.type];
           r.lastEventType = tg.type;
           r.lastEventStrong = !!meta?.strong;
-          if (tg.type === 'cold_snap') {
+          r.eventsSinceUplift = tg.type === 'uplift' ? 0 : (r.eventsSinceUplift || 0) + 1;
+          if (tg.type === 'uplift') {
+            r.eventCooldown = stageDef.eventGap;
+            // Repair may have opened a hole. Compact all layers before the upward push.
+            if (needsSettle) {
+              const packed = compact(this.board, false, this.frozen, this.cols, this.attachments, this);
+              this.board = packed.result;
+              this.frozen = packed.frozen;
+              this.rocks = packed.rocks;
+              this.marks = packed.marks;
+              this.attachments = packed.attachments;
+            }
+            if (this.startUplift(tg.columns)) return true;
+          } else if (tg.type === 'frost_front') {
+            const hit = Array.from({ length: this.cols }, (_, c) => this.tipCell(c))
+              .filter(i => i >= 0 && this.board[i] > 0 && this.board[i] !== WILD &&
+                !this.frozen[i] && !this.attachments[i])
+              .sort((a, b) => a - b).slice(0, 3);
+            for (const i of hit) this.frozen[i] = 1;
+            r.eventCooldown = stageDef.eventGap;
+            this.emit('eventTrigger', { type: tg.type, targets: hit });
+          } else if (tg.type === 'cold_snap') {
             const cands = [];
             for (let i = 0; i < this.size; i++) {
               if (this.board[i] > 0 && this.board[i] !== WILD && !this.frozen[i] && !this.attachments[i]) cands.push(i);
@@ -1775,11 +1940,8 @@ class OrbiGame {
             const pos = this.countRocks() < stageDef.rockCap ? this.spawnNaturalRock(tg.targetCol) : -1;
             r.eventCooldown = stageDef.eventGap;
             this.emit('eventTrigger', { type: tg.type, targets: pos >= 0 ? [pos] : [], targetCol: tg.targetCol });
-          } else if (tg.type === 'energy_overload') {
-            r.activeEvent = { type: 'energy_overload', dropsLeft: meta.duration };
-            this.emit('eventTrigger', { type: tg.type, dropsLeft: meta.duration });
-          } else if (tg.type === 'signal_jam') {
-            r.activeEvent = { type: 'signal_jam', dropsLeft: meta.duration };
+          } else if (tg.type !== 'gravity_anomaly' && meta.duration) {
+            r.activeEvent = { type: tg.type, dropsLeft: meta.duration };
             this.emit('eventTrigger', { type: tg.type, dropsLeft: meta.duration });
           } else if (tg.type === 'gravity_anomaly') {
             r.activeEvent = { type: 'gravity_anomaly', dropsLeft: meta.duration };
@@ -1797,17 +1959,22 @@ class OrbiGame {
           const allIds = Object.keys(RogueLib.ENV_EVENTS);
           const hasIce = this.frozen.some((f, i) => f && this.board[i] > 0);
           const m = this.settings.rogue;
+          // Open stage V with uplift. Repeat after at least two other events.
+          const uplift = !r.lastEventStrong && (r.eventsSinceUplift ?? 2) >= 2
+            ? this.upliftColumns(stageDef, m) : [];
           const eligible = allIds.filter((id) => {
+            if (id === 'uplift' || id === r.lastEventType) return false;
             const meta = RogueLib.ENV_EVENTS[id];
             if (r.lastEventStrong && meta.strong) return false;
             if (id === 'permafrost' && !hasIce) return false;
             if (id === 'falling_rock' && this.countRocks() >= stageDef.rockCap) return false;
-            if (id === 'energy_overload' && m.allSkillsDisabled) return false;
+            if ((id === 'power_cut' || id === 'energy_overload') && m.allSkillsDisabled) return false;
             return true;
           });
-          if (eligible.length) {
-            const chosen = eligible[Math.floor(this.rand() * eligible.length)];
+          if (eligible.length || uplift.length) {
+            const chosen = uplift.length ? 'uplift' : eligible[Math.floor(this.rand() * eligible.length)];
             const tg = { type: chosen, dropsLeft: RogueLib.ENV_EVENTS[chosen].telegraph };
+            if (chosen === 'uplift') tg.columns = uplift;
             if (chosen === 'falling_rock') {
               const rockCols = [];
               for (let c = 0; c < this.cols; c++) if (this.landingCell(c, true) >= 0) rockCols.push(c);
@@ -1819,11 +1986,16 @@ class OrbiGame {
         }
       }
     }
+    if (needsSettle) {
+      this.settle();
+      return true;
+    }
     return false;
   }
   check() {
     const match = BoardOps.scan(this.board, this.cols, matchPolicy(this.rogue));
     if (match.hits.length) this.beginWave(match, 'match');
+    else if (this.rogue && this.roleQueue.length && this.runNextRoleAction()) return;
     else if (this.skillFlipping) this.setPhase('ceiling', 225);
     else {
       this.gravityTransition = false;
@@ -1843,7 +2015,7 @@ class OrbiGame {
         this.roleProcsThisDrop.evo4 = true;
         const tip = this.tipCell(over[0]);
         if (tip >= 0) {
-          this.roleQueue.push({ pet: 4, kind: 'pet4_tornado', count: 1, forcedTargets: [tip] });
+          this.roleQueue.push({ pet: 4, kind: 'pet4_tornado', count: 1, rescue: true, forcedTargets: [tip] });
           this.emit('rogueProc', { id: 'evo_4', text: '🌀 大当家盯着呢！紧急龙卷' });
           if (this.runNextRoleAction()) return;
         }
@@ -1941,7 +2113,7 @@ class OrbiGame {
     }
     return tall;
   }
-  scoreRogueWave(m, groupMeta, maxGroupLen, tallColsBefore, remainingFrozen) {
+  scoreRogueWave(m, groupMeta, tallColsBefore, remainingFrozen) {
     const { removed, shattered } = this.wave;
     const bonusPerGroup =
       !this.direct && m.comboScore
@@ -1985,7 +2157,7 @@ class OrbiGame {
       }
       let flat = bonusPerGroup + (this.direct ? 0 : m.matchBonus);
       if (!this.direct) {
-        if (m.longRunLayers > 0 && gm.len >= 4) flat += (gm.len - 3) * 5 * m.longRunLayers;
+        if (m.longRunLayers > 0 && !gm.vertical && gm.len >= 4) flat += (gm.len - 3) * 5 * m.longRunLayers;
         if (m.fullBloomBonus > 0) flat += m.fullBloomBonus;
         if (m.iceMuseum && remainingFrozen > 0) flat += Math.min(8, remainingFrozen);
         if (m.spotlightPet && gm.counts[m.spotlightPet])
@@ -2036,14 +2208,23 @@ class OrbiGame {
       } else {
         baseGain = comboExtra ? 2 : 1;
       }
+      if (this.rogue.activeEvent?.type === 'power_cut') baseGain = 0;
       this.addEnergy(baseGain);
+      if (m.spotlightPet && groupMeta.some(group => group.counts[m.spotlightPet])) {
+        this.addEnergy(1);
+        this.emit('rogueProc', { id: 'spotlight', text: '🌟 焦点回能 +1⚡' });
+      }
       if (comboExtra && baseGain) this.emit('bonus', baseGain);
 
-      if (m.longRunLayers > 0 && maxGroupLen >= 4) this.addEnergy(1);
+      if (m.longRunLayers > 0 && groupMeta.some(g => !g.vertical && g.len >= 4)) this.addEnergy(1);
       if (m.doubleSalute && this.groups.length >= 2) {
         this.points += 12;
         this.addEnergy(2);
         this.emit('rogueProc', { id: 'double_salute', text: '🎆 双响礼炮 +12分 +2⚡' });
+      } else if (m.doubleSalute && this.combo === 2) {
+        this.points += 6;
+        this.addEnergy(1);
+        this.emit('rogueProc', { id: 'double_salute', text: '🎆 连击礼炮 +6分 +1⚡' });
       }
       if (m.wildBridge && bridgeQualified) {
         this.points += 15;
@@ -2055,7 +2236,7 @@ class OrbiGame {
       if (m.swapMaster && this.actionSource === 'swap' && this.combo === 1) {
         this.addEnergy(2);
       }
-      if (m.gravityEcho && this.actionSource === 'flip' && this.combo >= 2) {
+      if (m.gravityEcho && this.actionSource === 'flip' && this.combo === 2) {
         this.rogue.gravityEchoPending = true;
       }
       if (m.freeChain && this.combo >= 2) {
@@ -2066,8 +2247,9 @@ class OrbiGame {
           this.emit('rogueProc', { id: 'free_chain', text: '🔗 下次技能免费！' });
         }
       }
-    } else if (m.heatSweep) {
-      const refund = Math.floor(removed.length / 3);
+    } else if (m.heatSweep && this.wave.source === 'clear') {
+      CardEffects.attack(this, 'heat_sweep', 'card_heat', { layer: m.clearRowsCount, limit: 2 });
+      const refund = Math.min(3, Math.floor(removed.length / 3));
       if (refund > 0) {
         this.addEnergy(refund);
         this.emit('rogueProc', { id: 'heat_sweep', text: '🧹 清道夫返能 +' + refund + '⚡' });
@@ -2094,11 +2276,7 @@ class OrbiGame {
     // Chain reaction: 3+ Combo grants blast attachment (25% chance to drop a rock)
     if (m.chainReaction && this.combo >= 3 && !this.roleProcsThisDrop.chainReact) {
       this.roleProcsThisDrop.chainReact = true;
-      if (this.next !== WILD && !this.nextFrozen && !this.nextAttachment) {
-        this.nextAttachment = 'blast';
-      } else {
-        r.pendingBlastAttach = true;
-      }
+      CardEffects.grant(this, 'blast');
       this.emit('rogueProc', { id: 'chain_reaction', text: '🧨 连锁反应 · 爆破附着' });
       const stCap = (RogueLib?.STAGES?.[r.stage || 0]?.rockCap || 2) + (m.rockCapBonus || 0);
       if (this.countRocks() < stCap && this.rand() < 0.25) {
@@ -2124,7 +2302,7 @@ class OrbiGame {
       this.emit('rogueProc', { id: 'evo_11', text: '🎵 安可演出！演唱 +2投' });
     }
     if (inPool(11) && hasPet(11) && !(r.linuoSingDrops > 0)) {
-      r.linuoNotes = (r.linuoNotes || 0) + 1;
+      r.linuoNotes = (r.linuoNotes || 0) + 1 + Number(preCtx.boost);
       if (r.linuoNotes >= 2) {
         r.linuoNotes = 0;
         this.addEnergy(2);
@@ -2146,6 +2324,7 @@ class OrbiGame {
       this.marks[origin] = null;
       this.roleQueue.push({ pet: 13, kind: m.evo13 ? 'pet13_loop' : m.pet13 ? 'pet13_chain' : 'pet13_spark', origin });
       if (m.evo13 && inPool(7)) {
+        // A sword from the chain can complete the set without a simultaneous Zhuang match.
         r.swords = (r.swords || 0) + 1;
         this.emit('rogueProc', { id: 'evo_13', text: '⚡ 循环协议 · 青霆剑+1' });
       }
@@ -2193,7 +2372,7 @@ class OrbiGame {
         if (cands.length) {
           const pick = cands[Math.floor(this.rand() * cands.length)];
           this.board[pick] = mainPet;
-          this.emit('rogueProc', { id: 'evo_1', text: '🖌 墨魂映照 · 转化为' + PetRegistry.names[mainPet] });
+          this.emit('rogueProc', { id: 'evo_1', target: pick, text: '🖌 墨魂映照 · 转化为' + PetRegistry.names[mainPet] });
         }
       }
     }
@@ -2209,7 +2388,7 @@ class OrbiGame {
 
     // 3 莱万汀 (base melts 2 random ice; upgrade every 6 cleared -> full-board melt or blast attach; evo_3 黄昏余烬)
     if (inPool(3) && hasPet(3)) {
-      const cnt3 = countPet(3);
+      const cnt3 = countPet(3) + Number(preCtx.boost);
       if (m.pet3) {
         r.laevCount = (r.laevCount || 0) + cnt3;
         if (r.laevCount >= 6) {
@@ -2283,8 +2462,8 @@ class OrbiGame {
     }
 
     // 7 庄方宜 (max 1 sword per wave; at 3 swords triggers golden lightning: 3 targets base / whole col upgrade)
-    if (inPool(7) && hasPet(7)) {
-      r.swords = (r.swords || 0) + 1;
+    if (inPool(7)) {
+      if (hasPet(7)) r.swords = (r.swords || 0) + 1 + Number(preCtx.boost);
       if (r.swords >= 3 && !this.roleProcsThisDrop[7]) {
         r.swords -= 3;
         this.roleQueue.push({ pet: 7, kind: m.pet7 ? 'pet7_col' : 'pet7_3' });
@@ -2321,14 +2500,15 @@ class OrbiGame {
 
     // 10 别礼 (base absorbs 1 ice -> 1 chill, or 2 groups without ice -> 1 chill; at 3 chill bursts or slashes row)
     if (inPool(10) && hasPet(10)) {
+      if (preCtx.boost) r.bieliChill = (r.bieliChill || 0) + 1;
       const bieliGroups = groupMeta.filter((gm) => gm.counts[10] > 0).length;
       for (let g = 0; g < bieliGroups; g++) {
         const melted = this.meltRandomIce(1);
-        if (melted.length) {
-          r.bieliChill = (r.bieliChill || 0) + 1;
-        } else {
-          r.bieliChill = (r.bieliChill || 0) + 1;
+        if (!melted.length) {
+          r.bieliNoIce = ((r.bieliNoIce || 0) + 1) % 2;
+          if (r.bieliNoIce) continue;
         }
+        r.bieliChill = (r.bieliChill || 0) + 1;
       }
       if (r.bieliChill >= 3 && !this.roleProcsThisDrop[10]) {
         r.bieliChill -= 3;
@@ -2344,17 +2524,19 @@ class OrbiGame {
     }
 
     // 12 陈千语 upgrade「见天河」 & evo_12「冽风霜」
-    if (preCtx.chenLine) {
+    if (preCtx.chenLine && hasPet(12)) {
       const line = preCtx.chenLine;
       const col = line[0] % this.cols;
       const minR = Math.min(...line.map((i) => Math.floor(i / this.cols)));
       const maxR = Math.max(...line.map((i) => Math.floor(i / this.cols)));
-      if (m.evo12 && line.length >= 4 && !this.roleProcsThisDrop.evo12) {
+      if (m.evo12) r.evo12VertCount = (r.evo12VertCount || 0) + (line.length >= 4 ? 2 : 1);
+      if (m.evo12 && r.evo12VertCount >= 3 && !this.roleProcsThisDrop.evo12) {
+        r.evo12VertCount -= 3;
         const midR = Math.floor((minR + maxR) / 2);
         this.roleQueue.push({ pet: 'evo12', kind: 'evo12_cross_slash', center: midR * this.cols + col, col });
       }
       if (m.pet12 && !this.roleProcsThisDrop[12]) {
-        const ext = 1;
+        const ext = line.length >= 4 ? 2 : 1;
         const targets = [];
         for (let k = 1; k <= ext; k++) {
           if (minR - k >= 0) targets.push((minR - k) * this.cols + col);
@@ -2371,10 +2553,14 @@ class OrbiGame {
       const act = this.roleQueue.shift();
       if (this.roleProcsThisDrop[act.pet]) continue;
       let targets = [];
-      const meta = { pet: act.pet, kind: act.kind };
+      const meta = { pet: act.pet, kind: act.kind, rescue: !!act.rescue };
       const overSet = new Set(this.overCols());
 
-      if (act.kind === 'pet7_col') {
+      if (act.card) {
+        targets = CardEffects.targets(this, act);
+        meta.card = act.card;
+        meta.center = act.center;
+      } else if (act.kind === 'pet7_col') {
         const overCols = [...overSet].filter((c) => this.colHeight(c) > 0);
         let chosenCol = -1;
         if (overCols.length) {
@@ -2529,7 +2715,20 @@ class OrbiGame {
         if (this.board[origin]) targets.push(origin);
         for (const o of others.slice(0, maxExtra)) targets.push(o.i);
         if (!targets.length && others.length) targets.push(others[0].i);
-      } else if (act.kind === 'sec_ignite' || act.kind === 'evo9_cross') {
+      } else if (act.kind === 'sec_ignite') {
+        // The inner cross is empty after the landing blast. Trace each ray
+        // past the crater to the first surviving target, never into another row.
+        meta.center = act.center;
+        const y = Math.floor(act.center / this.cols), x = act.center % this.cols;
+        for (const [dy, dx] of [[-1,0],[1,0],[0,-1],[0,1]]) {
+          for (let step = 2; step <= 4; step++) {
+            const row = y + step * dy, col = x + step * dx;
+            if (row < 0 || row >= ROWS || col < 0 || col >= this.cols) break;
+            const i = row * this.cols + col;
+            if (this.board[i]) { targets.push(i); break; }
+          }
+        }
+      } else if (act.kind === 'evo9_cross') {
         const ctr = act.center;
         meta.center = ctr;
         const cr = Math.floor(ctr / this.cols), cc = ctr % this.cols;
@@ -2618,7 +2817,7 @@ class OrbiGame {
       this.autoWavesThisDrop++;
       this.lastRolePet = act.pet;
       if (act.pet === 4 && this.rogue) this.rogue.tornadoTriggered += targets.length;
-      if (['sec_ignite', 'cross_blast', 'evo3_ember_blast', 'evo6_pohui'].includes(act.kind)) {
+      if (['sec_ignite', 'cross_blast', 'evo3_ember_blast', 'evo6_pohui', 'card_blast'].includes(act.kind)) {
         this.blastsThisDrop = (this.blastsThisDrop || 0) + 1;
         this.emit('blastProc', this.blastsThisDrop);
       }
@@ -2635,11 +2834,14 @@ class OrbiGame {
     const { removed, shattered, rocksBroken = [], rocksCracked = [], source, lines } = this.wave;
     const m = this.settings.rogue;
     const automatic = source === 'attachment' || source === 'role';
+    const previousColor = this.rogue?.lastColor;
 
     // Snapshot tile types, marks & board metrics before clearing.
     const tallColsBefore = m?.bladeDance ? this.countTallCols(6) : 0;
     const horizontal = new Set(lines?.horizontal.flat());
     const exclusive = matchPolicy(this.rogue).verticalPets || [];
+    const usesGlobal = m?.allVertical && lines?.vertical.some(line =>
+      line.some(i => removed.includes(i)) && !line.some(i => exclusive.includes(this.board[i])));
     const groupMeta = [];
     let wildBridge = false;
     let maxGroupLen = 0;
@@ -2772,7 +2974,15 @@ class OrbiGame {
         if (this.settings.level > oldLevel) this.emit('unlock', this.settings.level);
         if (this.settings.iceRate > oldIce) this.emit('ice', this.settings.iceRate);
       } else {
-        this.scoreRogueWave(m, groupMeta, maxGroupLen, tallColsBefore, remainingFrozen);
+        if (m.allVertical && lines) {
+          // Meter is per wave, not per group. Crosses cost and refill together.
+          const refill = groupMeta.some(group => !group.vertical);
+          const n = Math.min(2, m.verticalCharges + Number(refill) - Number(usesGlobal));
+          this.rogue.verticalCharges = n;
+          if (m.verticalCharges && !n)
+            this.emit('rogueProc', { id: 'global_vertical', text: '纵消耗尽 · 横消补充' });
+        }
+        this.scoreRogueWave(m, groupMeta, tallColsBefore, remainingFrozen);
       }
     }
 
@@ -2789,9 +2999,11 @@ class OrbiGame {
         m,
         groupMeta,
         removed,
-        { conductOrigins, jueCells, wildCells, wildMatched, chenLine, intersections: lines?.intersections || [] },
+        { conductOrigins, jueCells, wildCells, wildMatched, chenLine, intersections: lines?.intersections || [],
+          boost: (m.iceMuseum && remainingFrozen > 0) || (m.bladeDance && tallColsBefore > 0) },
         energyBefore,
       );
+      CardEffects.onMatch(this, m, groupMeta, previousColor, wildCells);
     }
     if (!automatic && m && this.rogue.cards.length) {
       const extra = this.points - pointsBefore - removed.length;
@@ -2809,6 +3021,26 @@ class OrbiGame {
           }
         }
         if (wildCells.length) countsByPet[WILD] = (countsByPet[WILD] || 0) + wildCells.length;
+      }
+      if (m && (!this.direct || source === 'role')) {
+        // Attribute each group's actual points to its cleared members. A character's
+        // follow-up belongs to its caster, while neutral card hits have no owner.
+        const totals = this.rogue.contributions ||= {};
+        const credit = (id, pts) => { if (id) totals[id] = (totals[id] || 0) + pts; };
+        if (source === 'role') {
+          const pet = Number.isInteger(this.lastRolePet) ? this.lastRolePet :
+            Number(/^evo(\d+)/.exec(this.lastRolePet)?.[1]);
+          credit(pet, this.groupScores[0]);
+        } else groupMeta.forEach((gm, i) => {
+          let points = this.groupScores[i], left = gm.len;
+          for (const [id, n] of Object.entries(gm.counts)) {
+            const share = Math.round(points * n / left);
+            credit(id, share);
+            points -= share;
+            left -= n;
+          }
+          if (left) credit(WILD, points);
+        });
       }
       this.emit('wave', {
         removedCount: removed.length,
@@ -2897,7 +3129,7 @@ class OrbiGame {
           // Aegis Shield ("名刀"): auto-clears the load-bearing row to save the run!
           if (this.rogue && this.rogue.shield > 0) {
             this.rogue.shield--;
-            this.rogue.shieldUsedAtDraft = this.rogue.draftCount;
+            this.rogue.shieldProgress = 0;
             this.overflowMs = 0;
             this.overflowActive = false;
             this.rogue.linuoRescueBonusMs = 0;
@@ -2925,6 +3157,7 @@ class OrbiGame {
   }
 }
 const OrbiRules = {
+  matchPolicy,
   OrbiGame,
   matchRows,
   runs,
